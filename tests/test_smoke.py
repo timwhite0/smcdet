@@ -140,6 +140,80 @@ def test_smc_sampler_multinomial_resample():
     assert torch.all(sampler.counts >= 0)
 
 
+def test_weights_are_never_discarded():
+    """Regression test: every non-uniform weight vector must be consumed by a
+    resampling step before the next weight update.
+
+    Previously, resampling was skipped for tiles whose ESS was above the
+    threshold, but their weights were still reset to uniform, silently
+    discarding them. Here we check that whenever a tile has non-uniform
+    weights at resampling time, its particles are actually resampled.
+    """
+    torch.manual_seed(7)
+
+    image_dim = 8
+    prior = StarPrior(
+        num_objects=2,
+        h_lower=0.0,
+        h_upper=float(image_dim),
+        w_lower=0.0,
+        w_upper=float(image_dim),
+        flux_mean=100.0,
+        flux_stdev=20.0,
+    )
+    image_model = ImageModel(
+        h_lower=0.0,
+        h_upper=float(image_dim),
+        w_lower=0.0,
+        w_upper=float(image_dim),
+        background=10.0,
+        psf_radius=2,
+        psf_stdev=1.0,
+    )
+    kernel = SingleComponentMH(
+        num_iters=2,
+        locs_stdev=[0.5, 0.5],
+        fluxes_stdev=5.0,
+        fluxes_min=0.1,
+        fluxes_max=500.0,
+    )
+    _, locs, fluxes = prior.sample(num_tiles_h=1, num_tiles_w=1, num_catalogs=1)
+    image = image_model.sample(locs, fluxes).squeeze(-1)
+
+    sampler = SMCsampler(
+        image=image,
+        Prior=prior,
+        ImageModel=image_model,
+        MutationKernel=kernel,
+        num_catalogs=50,
+        ess_threshold_prop=0.5,
+        resample_method="multinomial",
+        max_smc_iters=50,
+        prune_flux_lower=1.0,
+        print_every=1000,
+    )
+
+    original_resample = sampler.resample
+    num_checked = []
+
+    def checked_resample(*args, **kwargs):
+        weights_before = sampler.weights.clone()
+        fluxes_before = sampler.fluxes.clone()
+        original_resample(*args, **kwargs)
+        nonuniform = weights_before.std(-1) > 1e-6  # [numH, numW]
+        changed = (sampler.fluxes != fluxes_before).any(-1).any(-1)
+        assert torch.all(changed[nonuniform]), (
+            "Tile had non-uniform weights but its particles were not resampled"
+        )
+        assert torch.allclose(sampler.weights, torch.full_like(sampler.weights, 1 / 50))
+        num_checked.append(int(nonuniform.sum()))
+
+    sampler.resample = checked_resample
+    sampler.run()
+
+    assert sum(num_checked) > 0, "No resampling step with non-uniform weights"
+
+
 def test_vectorized_bisect_matches_scipy():
     """Verify vectorized bisection matches scipy brentq to within tolerance."""
     from scipy.optimize import brentq
