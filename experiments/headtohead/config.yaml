@@ -1,0 +1,45 @@
+# Head-to-head comparison: reference SMC vs DC-SMC vs grouped checkerboard.
+# All methods target the same posterior (cell prior, see smcdet/cells.py).
+
+paths:
+  params: ../m71/data/params.pkl      # M71 image-model and flux-prior parameters
+  full_image: ../m71/data/full_image.pt
+  data: data
+  results: results
+
+layout:
+  region_dim: 16
+  tile_dim: 8
+  pad: 4
+  slots_per_core: 8
+
+prior:
+  # Chosen so the expected number of detectable stars per 8x8 core,
+  # 8 * P(flux > flux_detection_threshold), equals the M71 mean of 1.9247
+  # (experiments/m71/data/pruned_counts_magcut.pt).
+  flux_lower: 0.0005694500600031391
+
+smc:
+  num_particles: 10000
+  locs_stdev: 0.1
+  fluxes_stdev: 0.3           # on log scale (flux_proposal: log)
+  flux_proposal: log          # "linear" or "log" (then fluxes_stdev is on log scale)
+  prior_proposal_prob: 0.25   # probability of proposing a slot afresh from its prior
+  num_sweeps: 10
+  ess_threshold_prop: 0.5
+  max_iters: 200
+
+checkerboard:
+  num_groups: 100           # K
+  particles_per_group: 100  # M, with K * M = num_particles
+
+regions:
+  num_real: 10
+  margin: 4                 # keep regions away from the image edge
+  max_pixel: 20000          # skip regions with (near-)saturated stars
+
+synthetic:
+  num_images: 50
+  seed: 2026
+
+seeds: [0, 1, 2, 3, 4]

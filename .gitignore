@@ -24,3 +24,7 @@ manuscript/*.brf
 manuscript/*.toc
 manuscript/*.fdb_latexmk
 manuscript/*.fls
+
+# head-to-head experiment outputs
+experiments/headtohead/results/
+experiments/headtohead/logs/

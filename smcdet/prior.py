@@ -141,3 +141,52 @@ class M71Prior(PoissonProcessPrior):
             self.flux_prior.log_prob(fluxes + self.flux_prior.lower * (fluxes == 0))
             * self.counts_mask
         ).sum(-1)
+
+
+class CellPrior(object):
+    """Fixed-count prior with one rectangular cell per source slot.
+
+    Slot k of batch element b is uniform on the box [low[b, k], high[b, k]) and
+    has an independent TruncatedPareto(flux_alpha, flux_lower, flux_upper) flux.
+    See smcdet/cells.py.
+
+    Args:
+        low, high: [B, d, 2] per-slot location bounds
+    """
+
+    def __init__(self, low, high, flux_alpha, flux_lower, flux_upper):
+        self.low = low.float()
+        self.high = high.float()
+        self.flux_alpha = flux_alpha
+        self.flux_lower = flux_lower
+        self.flux_upper = flux_upper
+        self.flux_prior = TruncatedPareto(flux_alpha, flux_lower, flux_upper)
+        self.log_area = (self.high - self.low).prod(-1).log().sum(-1)  # [B]
+
+    @property
+    def batch_size(self):
+        return self.low.shape[0]
+
+    @property
+    def num_slots(self):
+        return self.low.shape[1]
+
+    def sample(self, num_catalogs):
+        B, d = self.batch_size, self.num_slots
+        u = torch.rand(B, num_catalogs, d, 2)
+        locs = self.low.unsqueeze(1) + u * (self.high - self.low).unsqueeze(1)
+        fluxes = self.flux_prior.sample([B, num_catalogs, d])
+        fluxes = fluxes.clamp(min=self.flux_lower, max=self.flux_upper)
+        return locs, fluxes
+
+    def log_prob(self, locs, fluxes):
+        """locs [B, N, d, 2], fluxes [B, N, d] -> [B, N]."""
+        in_box = (
+            (locs >= self.low.unsqueeze(1)) & (locs <= self.high.unsqueeze(1))
+        ).all(-1)
+        in_flux = (fluxes >= self.flux_lower) & (fluxes <= self.flux_upper)
+        ok = (in_box & in_flux).all(-1)
+        f = fluxes.clamp(min=self.flux_lower, max=self.flux_upper)
+        lp = self.flux_prior.logpdf_norm_const - (self.flux_alpha + 1) * f.log()
+        out = lp.sum(-1) - self.log_area.unsqueeze(-1)
+        return torch.where(ok, out, torch.full_like(out, -torch.inf))

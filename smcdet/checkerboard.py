@@ -527,3 +527,109 @@ class CheckerboardSMC:
         self.combined_raw_locs = torch.cat(all_locs, dim=-2)
         self.combined_raw_fluxes = torch.cat(all_fluxes, dim=-1)
         self.combined_raw_counts = (self.combined_raw_fluxes > 0).sum(-1)
+
+
+def run_grouped_checkerboard(
+    image,
+    layout,
+    pixel_model,
+    flux_kwargs,
+    num_groups,
+    particles_per_group,
+    image_pad,
+    **smc_kwargs,
+):
+    """Grouped conditional checkerboard SMC (one tile per SMC run).
+
+    Samples the chain-rule factorization
+        p(z_1, ..., z_T | x) = prod_k p(z_k | z_<k, x),
+    approximating factor k by p(z_k | z_<k, x~_k), where x~_k is the tile's core
+    +/- image_pad (clipped to the image). Tiles are visited in checkerboard color
+    order. Tile k's latent state is its own block's slots plus padding slots over
+    blocks not yet processed; padding is discarded afterwards.
+
+    Exactness of the ancestral sampling: earlier tiles must not be reweighted by
+    later tiles' likelihoods. So for k > 1 we draw K histories uniformly from the
+    current joint particles and run K independent groups of M particles, each
+    conditioned on one history (fixed light from all of its earlier sources,
+    at every flux) and resampled only within the group.
+
+    Returns:
+        locs [K*M, d_global, 2], fluxes [K*M, d_global] in the layout's global
+        slot order, and a list of per-tile diagnostics
+    """
+    import time
+
+    from smcdet.prior import CellPrior
+    from smcdet.tempered import PixelTerm, TemperedSMC, crop
+
+    K, M = num_groups, particles_per_group
+    order = sorted(layout.tiles, key=lambda t: checkerboard_color(*t))
+    history = {}  # tile -> (locs [P, d_own, 2], fluxes [P, d_own])
+    diagnostics = []
+
+    for c, tile in enumerate(order):
+        processed = list(history)
+        own = layout.own_slots(tile)
+        slots = own + layout.pad_slots(tile, exclude=processed)
+        low, high = slots.low_high()
+        win = layout.window(tile, image_pad)
+        h, w = win.h1 - win.h0, win.w1 - win.w0
+
+        if c == 0:
+            B, n, base, idx = 1, K * M, None, None
+        else:
+            B, n = K, M
+            P = next(iter(history.values()))[0].shape[0]
+            idx = torch.randperm(P)[:K]
+            cond_locs = torch.cat([history[t][0][idx] for t in processed], dim=1)
+            cond_fluxes = torch.cat([history[t][1][idx] for t in processed], dim=1)
+            base = pixel_model.render(
+                cond_locs[:, None],
+                cond_fluxes[:, None],
+                torch.tensor([[win.h0, win.w0]]).float().expand(K, 2),
+                h,
+                w,
+            )  # [K, 1, h, w]
+
+        prior = CellPrior(
+            low[None].expand(B, -1, -1), high[None].expand(B, -1, -1), **flux_kwargs
+        )
+        term = PixelTerm(
+            image=crop(image, win)[None].expand(B, h, w),
+            origin=torch.tensor([[win.h0, win.w0]]).float().expand(B, 2),
+            slot_mask=torch.ones(slots.num_slots, dtype=torch.bool),
+            a=0.0,
+            b=1.0,
+            base_rate=base,
+        )
+        start = time.perf_counter()
+        smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
+        locs, fluxes = smc.run()
+        diagnostics.append(
+            dict(
+                stage=f"tile{tile}",
+                color=checkerboard_color(*tile),
+                seconds=time.perf_counter() - start,
+                num_iters=smc.num_iters,
+                num_slots=slots.num_slots,
+                num_cond_slots=0 if c == 0 else int(cond_locs.shape[1]),
+            )
+        )
+
+        d_own = own.num_slots
+        if c > 0:
+            # group k's M particles all share history k (row-major flatten)
+            for t in processed:
+                history[t] = (
+                    history[t][0][idx].repeat_interleave(M, dim=0),
+                    history[t][1][idx].repeat_interleave(M, dim=0),
+                )
+        history[tile] = (
+            locs[:, :, :d_own].reshape(B * n, d_own, 2),
+            fluxes[:, :, :d_own].reshape(B * n, d_own),
+        )
+
+    locs = torch.cat([history[t][0] for t in layout.tiles], dim=1)
+    fluxes = torch.cat([history[t][1] for t in layout.tiles], dim=1)
+    return locs, fluxes, diagnostics
