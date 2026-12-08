@@ -6,8 +6,9 @@ Methods:
     R20  reference with 2N particles
     D    DC-SMC with tempered merges
     D0   DC-SMC with naive (one-step importance-weighted) merges
-    C4   grouped conditional checkerboard, image_pad = 4
-    C8   grouped conditional checkerboard, image_pad = 8
+    Cw*  grouped conditional checkerboard with the window/padding rule; the
+         variants (w, r, w_processed) are listed in config.yaml under
+         checkerboard.variants
 
 Images: "real:<i>" or "synth:<i>".
 
@@ -44,7 +45,7 @@ from smcdet.checkerboard import run_grouped_checkerboard  # noqa: E402
 from smcdet.dcsmc import run_dcsmc  # noqa: E402
 from smcdet.tempered import run_reference  # noqa: E402
 
-METHODS = ["R", "R20", "D", "D0", "C4", "C8"]
+METHODS = ["R", "R20", "D", "D0", "Cw0", "Cw2", "Cw4", "Cw2r6"]
 
 
 def load_image(cfg, spec):
@@ -111,7 +112,8 @@ def main():
         locs, fluxes, diag = run_dcsmc(
             image, lay, pm, fk, N, naive=args.method == "D0", **sk
         )
-    elif args.method in ("C4", "C8"):
+    elif args.method in cfg.checkerboard.variants:
+        v = cfg.checkerboard.variants[args.method]
         locs, fluxes, diag = run_grouped_checkerboard(
             image,
             lay,
@@ -119,9 +121,13 @@ def main():
             fk,
             cfg.checkerboard.num_groups,
             cfg.checkerboard.particles_per_group,
-            image_pad=int(args.method[1:]),
+            w=v.w,
+            r=v.r,
+            w_processed=v.w_processed,
             **sk,
         )
+    else:
+        raise ValueError(args.method)
     torch.cuda.synchronize()
     seconds = time.perf_counter() - start
 

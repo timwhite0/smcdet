@@ -17,6 +17,7 @@ Padding slots are auxiliary (they explain light from sources that the tile does
 not own) and are discarded later; they are not part of the global model.
 """
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -202,3 +203,137 @@ class TileLayout:
         c = self.core(tile)
         r = Rect(c.h0 - image_pad, c.h1 + image_pad, c.w0 - image_pad, c.w1 + image_pad)
         return r.intersect(self.image_rect)
+
+    # ------------------------------------------------------------------
+    # Conditional (checkerboard) windows and padding.
+    #
+    # When tile k is sampled conditionally on the already-processed tiles, its
+    # pixel window W and its padding P must satisfy
+    #
+    #     every source that can put light into W is either fixed (it belongs
+    #     to a processed tile), owned by tile k, or a padding source,
+    #
+    # i.e. P must cover (W dilated by the PSF reach r) intersected with the
+    # blocks of unprocessed tiles. Otherwise the likelihood of W is
+    # misspecified: light from unmodeled sources must be explained by the
+    # modeled ones.
+    # ------------------------------------------------------------------
+
+    def cond_window(self, tile, processed, w, w_processed):
+        """Pixel window for tile k given the processed tiles.
+
+        W = (core + w) U U_{p in processed} ((core + w_processed) n block(p)),
+        clipped to the image. Returns a tuple of (possibly overlapping) Rects
+        whose union is W; the first is core + w.
+        """
+        c = self.core(tile)
+        rects = [_dilate(c, w).intersect(self.image_rect)]
+        for p in processed:
+            r = _dilate(c, w_processed).intersect(self.block(p))
+            r = r.intersect(self.image_rect)
+            if r.area > 0:
+                rects.append(r)
+        return tuple(rects)
+
+    def cond_pad_slots(self, tile, processed, window, r):
+        """Padding over unprocessed blocks covering (window dilated by r).
+
+        For each unprocessed tile u != tile, the region
+        (U_i window_i + r) n block(u) is split into disjoint rectangles.
+        The block's padding gets round(area * density) slots in total,
+        distributed over its rectangles by largest remainder, except that every
+        rectangle gets at least one slot (a rectangle without slots would leave
+        part of the region uncovered). So slot counts are integers and the
+        padding density is close to, never much below, the model's.
+        """
+        rects, counts, blocks = [], [], []
+        for u in self.tiles:
+            if u == tile or u in processed:
+                continue
+            pieces = [_dilate(x, r).intersect(self.block(u)) for x in window]
+            cells = _disjoint_union([p for p in pieces if p.area > 0])
+            if not cells:
+                continue
+            exact = [x.area * self.density for x in cells]
+            alloc = [max(n, 1) for n in _largest_remainder(exact)]
+            for x, n in zip(cells, alloc):
+                rects.append(x)
+                counts.append(n)
+                blocks.append(u)
+        return Slots(tuple(rects), tuple(counts), ("pad",) * len(rects), tuple(blocks))
+
+    def window_mask(self, window):
+        """Bounding Rect of a union of Rects and a [h, w] bool pixel mask."""
+        bb = Rect(
+            min(x.h0 for x in window),
+            max(x.h1 for x in window),
+            min(x.w0 for x in window),
+            max(x.w1 for x in window),
+        )
+        mask = torch.zeros(bb.h1 - bb.h0, bb.w1 - bb.w0, dtype=torch.bool)
+        for x in window:
+            mask[x.h0 - bb.h0 : x.h1 - bb.h0, x.w0 - bb.w0 : x.w1 - bb.w0] = True
+        return bb, mask
+
+
+def _dilate(rect, r):
+    return Rect(rect.h0 - r, rect.h1 + r, rect.w0 - r, rect.w1 + r)
+
+
+def _disjoint_union(rects):
+    """Partition the union of axis-aligned integer Rects into disjoint Rects.
+
+    Elementary grid cells from all breakpoints are merged into horizontal runs
+    within each row band, then runs with identical column spans are merged
+    across consecutive bands. Deterministic.
+    """
+    if not rects:
+        return []
+    hs = sorted({v for x in rects for v in (x.h0, x.h1)})
+    ws = sorted({v for x in rects for v in (x.w0, x.w1)})
+
+    def covered(h0, h1, w0, w1):
+        return any(
+            x.h0 <= h0 and h1 <= x.h1 and x.w0 <= w0 and w1 <= x.w1 for x in rects
+        )
+
+    bands = []  # (h0, h1, tuple of (w0, w1) runs)
+    for h0, h1 in zip(hs[:-1], hs[1:]):
+        runs, start = [], None
+        for w0, w1 in zip(ws[:-1], ws[1:]):
+            if covered(h0, h1, w0, w1):
+                start = w0 if start is None else start
+                end = w1
+            elif start is not None:
+                runs.append((start, end))
+                start = None
+        if start is not None:
+            runs.append((start, end))
+        bands.append((h0, h1, tuple(runs)))
+
+    out, open_ = [], {}  # open_: (w0, w1) -> h0 of the rectangle being grown
+    prev_h1 = None
+    for h0, h1, runs in bands:
+        if prev_h1 is not None and h0 != prev_h1:  # never happens (contiguous)
+            raise AssertionError
+        for span in list(open_):
+            if span not in runs:
+                out.append(Rect(open_.pop(span), h0, *span))
+        for span in runs:
+            open_.setdefault(span, h0)
+        prev_h1 = h1
+    for span, h0 in open_.items():
+        out.append(Rect(h0, prev_h1, *span))
+    return sorted(out, key=lambda x: (x.h0, x.w0))
+
+
+def _largest_remainder(exact):
+    """Integers summing to round(sum(exact)), each floor or ceil of its value."""
+    total = int(math.floor(sum(exact) + 0.5 + 1e-9))
+    base = [int(math.floor(v + 1e-9)) for v in exact]
+    rem = sorted(
+        range(len(exact)), key=lambda i: (-(exact[i] - base[i]), i)
+    )  # stable tie-break by index
+    for i in rem[: total - sum(base)]:
+        base[i] += 1
+    return base

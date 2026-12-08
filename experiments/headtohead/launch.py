@@ -26,10 +26,11 @@ def jobs(cfg):
     out += [("D", im, s) for im in real for s in seeds]
     out += [("R20", im, s) for im in real for s in seeds[:2]]
     out += [("R", im, s) for im in real for s in seeds]
-    out += [("C8", im, s) for im in real for s in seeds]
-    out += [("C4", im, s) for im in real for s in seeds]
+    out += [(m, im, s) for m in ("Cw4", "Cw2r6", "Cw2") for im in real for s in seeds]
+    out += [("Cw0", im, s) for im in real for s in seeds]
     out += [("D0", im, s) for im in real for s in seeds]
-    out += [(m, im, seeds[0]) for m in ("D", "R", "C8", "C4") for im in synth]
+    out += [(m, im, seeds[0]) for m in ("D", "R") for im in synth]
+    out += [(m, im, seeds[0]) for m in ("Cw4", "Cw2", "Cw0") for im in synth]
     return out
 
 

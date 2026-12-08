@@ -32,6 +32,17 @@ smc:
 checkerboard:
   num_groups: 100           # K
   particles_per_group: 100  # M, with K * M = num_particles
+  # Window/padding rule (smcdet/cells.py, cond_window / cond_pad_slots): the
+  # pixel window is the core + w, plus core + w_processed inside processed
+  # tiles' blocks; padding covers (window + r) over unprocessed blocks, where r
+  # is the effective PSF reach (5.7% of a star's light falls beyond 4 px).
+  # w_processed: null means w_processed = r (pixels farther than r from the
+  # core get almost no light from the tile's own sources).
+  variants:
+    Cw0: {w: 0, r: 4, w_processed: null}
+    Cw2: {w: 2, r: 4, w_processed: null}
+    Cw4: {w: 4, r: 4, w_processed: null}
+    Cw2r6: {w: 2, r: 6, w_processed: null}
 
 regions:
   num_real: 10

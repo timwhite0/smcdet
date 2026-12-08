@@ -31,7 +31,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from common import load_config, load_params  # noqa: E402
 
-METHODS = ["R", "R20", "D", "D0", "C4", "C8"]
+METHODS = ["R", "R20", "D", "D0", "Cw0", "Cw2", "Cw4", "Cw2r6"]
+# misspecified window/padding scheme, kept for reference (results/legacy/)
+LEGACY = ["legacy/C4", "legacy/C8"]
+SBC_METHODS = ["R", "D", "Cw0", "Cw2", "Cw4"] + LEGACY
 MAG_BINS = torch.tensor([16.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0])
 
 
@@ -163,7 +166,7 @@ def analyze_real(cfg, rd, seam):
         ref_runs = {s: load(cfg, "R", image, s) for s in seeds}
         if any(v is None for v in ref_runs.values()):
             continue
-        for m in METHODS:
+        for m in METHODS + LEGACY:
             for s in seeds:
                 run = load(cfg, m, image, s)
                 if run is None:
@@ -199,7 +202,7 @@ def summarize_real(per_run):
         "seconds",
     ]
     rows = []
-    for m in METHODS:
+    for m in METHODS + LEGACY:
         runs = [r for r in per_run if r["method"] == m]
         if not runs:
             continue
@@ -240,7 +243,7 @@ def sbc(cfg, params, rd):
     true_flux = (syn["true_fluxes"] * det).sum(-1)
     gen = torch.Generator().manual_seed(0)
     rows = []
-    for m in ("R", "D", "C4", "C8"):
+    for m in SBC_METHODS:
         ranks = {"count": [], "flux": []}
         cover = {(k, lvl): [] for k in ("count", "flux") for lvl in (0.5, 0.9)}
         for i in range(cfg.synthetic.num_images):

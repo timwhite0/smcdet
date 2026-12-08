@@ -71,7 +71,7 @@ def test_grouped_checkerboard_histories_are_consistent():
 
     pm.render = render
     locs, fluxes, diag = cb.run_grouped_checkerboard(
-        image, lay, pm, FLUX, K, M, image_pad=2, **SMC_KWARGS
+        image, lay, pm, FLUX, K, M, w=1, r=2, **SMC_KWARGS
     )
     _check_catalog(lay, locs, fluxes, K * M)
     assert [d["num_cond_slots"] for d in diag] == [0, 8, 16, 24]

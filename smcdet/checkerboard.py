@@ -536,17 +536,23 @@ def run_grouped_checkerboard(
     flux_kwargs,
     num_groups,
     particles_per_group,
-    image_pad,
+    w,
+    r,
+    w_processed=None,
     **smc_kwargs,
 ):
     """Grouped conditional checkerboard SMC (one tile per SMC run).
 
     Samples the chain-rule factorization
         p(z_1, ..., z_T | x) = prod_k p(z_k | z_<k, x),
-    approximating factor k by p(z_k | z_<k, x~_k), where x~_k is the tile's core
-    +/- image_pad (clipped to the image). Tiles are visited in checkerboard color
-    order. Tile k's latent state is its own block's slots plus padding slots over
-    blocks not yet processed; padding is discarded afterwards.
+    approximating factor k by p(z_k | z_<k, x_W), where the pixel window W is
+    the tile's core + w, plus the parts of core + w_processed (default: r)
+    that lie in processed tiles' blocks (their sources are fixed, so their
+    light is known). Tile k's latent state is its own block's slots plus
+    padding slots covering (W dilated by r) intersected with the blocks of
+    unprocessed tiles, so every source that can put light into W (within the
+    PSF reach r) is modeled: fixed, owned, or padding. Padding is discarded
+    afterwards. Tiles are visited in checkerboard color order.
 
     Exactness of the ancestral sampling: earlier tiles must not be reweighted by
     later tiles' likelihoods. So for k > 1 we draw K histories uniformly from the
@@ -563,6 +569,8 @@ def run_grouped_checkerboard(
     from smcdet.prior import CellPrior
     from smcdet.tempered import PixelTerm, TemperedSMC, crop
 
+    if w_processed is None:
+        w_processed = r
     K, M = num_groups, particles_per_group
     order = sorted(layout.tiles, key=lambda t: checkerboard_color(*t))
     history = {}  # tile -> (locs [P, d_own, 2], fluxes [P, d_own])
@@ -571,10 +579,13 @@ def run_grouped_checkerboard(
     for c, tile in enumerate(order):
         processed = list(history)
         own = layout.own_slots(tile)
-        slots = own + layout.pad_slots(tile, exclude=processed)
+        window = layout.cond_window(tile, processed, w, w_processed)
+        pads = layout.cond_pad_slots(tile, processed, window, r)
+        slots = own + pads
         low, high = slots.low_high()
-        win = layout.window(tile, image_pad)
-        h, w = win.h1 - win.h0, win.w1 - win.w0
+        win, pixel_mask = layout.window_mask(window)
+        h, w_ = win.h1 - win.h0, win.w1 - win.w0
+        origin = torch.tensor([[win.h0, win.w0]]).float()
 
         if c == 0:
             B, n, base, idx = 1, K * M, None, None
@@ -585,23 +596,20 @@ def run_grouped_checkerboard(
             cond_locs = torch.cat([history[t][0][idx] for t in processed], dim=1)
             cond_fluxes = torch.cat([history[t][1][idx] for t in processed], dim=1)
             base = pixel_model.render(
-                cond_locs[:, None],
-                cond_fluxes[:, None],
-                torch.tensor([[win.h0, win.w0]]).float().expand(K, 2),
-                h,
-                w,
+                cond_locs[:, None], cond_fluxes[:, None], origin.expand(K, 2), h, w_
             )  # [K, 1, h, w]
 
         prior = CellPrior(
             low[None].expand(B, -1, -1), high[None].expand(B, -1, -1), **flux_kwargs
         )
         term = PixelTerm(
-            image=crop(image, win)[None].expand(B, h, w),
-            origin=torch.tensor([[win.h0, win.w0]]).float().expand(B, 2),
+            image=crop(image, win)[None].expand(B, h, w_),
+            origin=origin.expand(B, 2),
             slot_mask=torch.ones(slots.num_slots, dtype=torch.bool),
             a=0.0,
             b=1.0,
             base_rate=base,
+            pixel_mask=pixel_mask,
         )
         start = time.perf_counter()
         smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
@@ -613,7 +621,11 @@ def run_grouped_checkerboard(
                 seconds=time.perf_counter() - start,
                 num_iters=smc.num_iters,
                 num_slots=slots.num_slots,
+                num_pad_slots=pads.num_slots,
                 num_cond_slots=0 if c == 0 else int(cond_locs.shape[1]),
+                window=[(x.h0, x.h1, x.w0, x.w1) for x in window],
+                num_window_pixels=int(pixel_mask.sum()),
+                pad_rects=[(x.h0, x.h1, x.w0, x.w1) for x in pads.rects],
             )
         )
 

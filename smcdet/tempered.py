@@ -87,11 +87,16 @@ class PixelModel(object):
         psf = psf * (mh[..., :, None] & mw[..., None, :])
         return (self.adu_per_nmgy * fluxes)[..., None, None] * psf
 
-    def loglik(self, image, rate):
-        """image [B, h, w], rate [B, N, h, w] -> [B, N]."""
+    def loglik(self, image, rate, mask=None):
+        """image [B, h, w], rate [B, N, h, w] -> [B, N].
+
+        mask: optional [h, w] bool; only pixels where it is True are scored.
+        """
         var = self.noise_additive + self.noise_multiplicative * rate
         x = image.unsqueeze(1)
         ll = -0.5 * ((x - rate) ** 2 / var + var.log() + math.log(2 * math.pi))
+        if mask is not None:
+            ll = ll * mask.to(ll.dtype)
         return ll.sum([-2, -1])
 
     def render(self, locs, fluxes, origin, h, w):
@@ -119,6 +124,8 @@ class PixelTerm:
         a, b: the term's coefficient is a + b * tau
         base_rate: optional [B, 1, h, w] fixed light (background included);
             defaults to the constant background
+        pixel_mask: optional [h, w] bool, the pixels scored by this term
+            (for non-rectangular windows); defaults to all pixels
     """
 
     image: torch.Tensor
@@ -127,6 +134,7 @@ class PixelTerm:
     a: float
     b: float
     base_rate: torch.Tensor = None
+    pixel_mask: torch.Tensor = None
 
     @property
     def shape(self):
@@ -228,7 +236,8 @@ class TemperedSMC(object):
     def _recompute(self):
         self.rates = [self._term_rate(t, self.locs, self.fluxes) for t in self.terms]
         self.logliks = [
-            self.pm.loglik(t.image, r) for t, r in zip(self.terms, self.rates)
+            self.pm.loglik(t.image, r, t.pixel_mask)
+            for t, r in zip(self.terms, self.rates)
         ]
 
     def _coef(self, t):
@@ -347,7 +356,7 @@ class TemperedSMC(object):
             old_c = self.pm.contribution(lj, fj, t.origin, h, w)
             new_c = self.pm.contribution(lp, fp, t.origin, h, w)
             r = rate - old_c + new_c
-            nll = self.pm.loglik(t.image, r)
+            nll = self.pm.loglik(t.image, r, t.pixel_mask)
             log_ratio = log_ratio + self._coef(t) * (nll - ll)
             new_rates.append(r)
             new_lls.append(nll)
