@@ -43,6 +43,10 @@ checkerboard:
     Cw2: {w: 2, r: 4, w_processed: null}
     Cw4: {w: 4, r: 4, w_processed: null}
     Cw2r6: {w: 2, r: 6, w_processed: null}
+    # parallelization test: 4x4-px tiles (a 4x4 grid, four tiles per color);
+    # same-color tiles must not interact, r + max(w, w_processed) <= 4
+    Cw2t4: {w: 2, r: 2, w_processed: 2, num_sweeps: 30, tile_dim: 4, slots_per_core: 2}
+    Cw2t4serial: {w: 2, r: 2, w_processed: 2, num_sweeps: 30, tile_dim: 4, slots_per_core: 2, tiles_per_batch: 1}
 
 regions:
   num_real: 10
