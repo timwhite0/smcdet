@@ -1,6 +1,7 @@
 """Cell-based latent layout shared by all samplers in the head-to-head study.
 
-The image region is [0, region_dim)^2, split into a grid of square tiles of side
+The image region is [0, H) x [0, W) (``region_dim`` for a square region, or
+``region_shape`` = (H, W)), split into a grid of square tiles of side
 ``tile_dim``. The latent region extends ``pad`` pixels beyond the image on every
 side. It is partitioned into one *block* per tile: the tile's core plus the
 adjacent pieces of the outer ring. Each block is partitioned into rectangular
@@ -10,6 +11,14 @@ uniform within its cell and has an independent flux, so the global prior is a
 product over cells and therefore also a product over blocks/tiles. That is what
 lets the reference sampler, DC-SMC, and the checkerboard target exactly the same
 posterior.
+
+Two slot priors are supported. By default (``on_rate`` is None) every slot is
+a source with a flux from the flux prior, and cells must hold an integer number
+of slots (``slots_per_core / tile_dim**2`` per square pixel). With ``on_rate``
+(sources per square pixel), slots are spike-and-slab: a cell of area A gets
+S = ceil(A * slots_per_core / tile_dim**2) slots, each "on" (a source) with
+probability q = on_rate * A / S and otherwise of flux exactly 0, so the number
+of sources in the cell is Binomial(S, q) with mean on_rate * A.
 
 Samplers that work on one tile at a time may add *padding* slots: extra slots
 covering parts of other tiles' blocks within ``pad`` pixels of the tile's core.
@@ -60,12 +69,15 @@ class Slots:
         counts: number of slots in each cell
         kinds: "own" or "pad" for each cell
         blocks: tile index (i, j) of the block each cell lies in
+        on_probs: per-cell probability that a slot is on (spike-and-slab
+            prior), or None if every slot is a source
     """
 
     rects: tuple
     counts: tuple
     kinds: tuple
     blocks: tuple
+    on_probs: tuple = None
 
     @property
     def num_slots(self):
@@ -85,42 +97,76 @@ class Slots:
             out += [v] * n
         return out
 
+    def on_prob(self):
+        """Per-slot on-probabilities as a [d] float tensor, or None."""
+        if self.on_probs is None:
+            return None
+        return torch.tensor(self.per_slot("on_probs")).float()
+
     def __add__(self, other):
+        if not self.rects:
+            return other
+        if not other.rects:
+            return self
+        if (self.on_probs is None) != (other.on_probs is None):
+            raise ValueError("cannot combine spike-and-slab and plain slots")
         return Slots(
             self.rects + other.rects,
             self.counts + other.counts,
             self.kinds + other.kinds,
             self.blocks + other.blocks,
+            None if self.on_probs is None else self.on_probs + other.on_probs,
         )
 
 
 class TileLayout:
-    def __init__(self, region_dim=16, tile_dim=8, pad=4, slots_per_core=8):
-        if region_dim % tile_dim != 0:
-            raise ValueError("region_dim must be a multiple of tile_dim")
+    def __init__(
+        self,
+        region_dim=16,
+        tile_dim=8,
+        pad=4,
+        slots_per_core=8,
+        region_shape=None,
+        on_rate=None,
+    ):
+        H, W = region_shape if region_shape is not None else (region_dim, region_dim)
+        if H % tile_dim != 0 or W % tile_dim != 0:
+            raise ValueError("region dimensions must be multiples of tile_dim")
         if pad > tile_dim:
             raise ValueError("pad must not exceed tile_dim")
-        self.region_dim = region_dim
+        self.region_shape = (H, W)
+        self.region_dim = H if H == W else None  # square regions only
         self.tile_dim = tile_dim
         self.pad = pad
-        self.n = region_dim // tile_dim
+        self.nh, self.nw = H // tile_dim, W // tile_dim
+        self.n = self.nh if self.nh == self.nw else None  # square grids only
         self.density = slots_per_core / tile_dim**2
-        self.tiles = [(i, j) for i in range(self.n) for j in range(self.n)]
+        self.on_rate = on_rate
+        if on_rate is not None and on_rate > self.density:
+            raise ValueError("on_rate exceeds the slot density (q > 1)")
+        self.tiles = [(i, j) for i in range(self.nh) for j in range(self.nw)]
 
     def _num_slots(self, rect):
         n = rect.area * self.density
+        if self.on_rate is not None:
+            return max(1, math.ceil(n - 1e-9))
         if abs(n - round(n)) > 1e-9:
             raise ValueError(f"Cell {rect} has non-integer slot count {n}")
         return int(round(n))
 
+    def _on_probs(self, rects, counts):
+        if self.on_rate is None:
+            return None
+        return tuple(self.on_rate * r.area / n for r, n in zip(rects, counts))
+
     @property
     def image_rect(self):
-        return Rect(0, self.region_dim, 0, self.region_dim)
+        return Rect(0, self.region_shape[0], 0, self.region_shape[1])
 
     @property
     def latent_rect(self):
-        p, r = self.pad, self.region_dim
-        return Rect(-p, r + p, -p, r + p)
+        p, (H, W) = self.pad, self.region_shape
+        return Rect(-p, H + p, -p, W + p)
 
     def core(self, tile):
         i, j = tile
@@ -130,12 +176,12 @@ class TileLayout:
     def block(self, tile):
         """The tile's core plus adjacent pieces of the outer latent ring."""
         i, j = tile
-        c, p, last = self.core(tile), self.pad, self.n - 1
+        c, p = self.core(tile), self.pad
         return Rect(
             c.h0 - (p if i == 0 else 0),
-            c.h1 + (p if i == last else 0),
+            c.h1 + (p if i == self.nh - 1 else 0),
             c.w0 - (p if j == 0 else 0),
-            c.w1 + (p if j == last else 0),
+            c.w1 + (p if j == self.nw - 1 else 0),
         )
 
     def padded_core(self, tile):
@@ -153,11 +199,13 @@ class TileLayout:
                 r = Rect(h0, h1, w0, w1)
                 if r.area > 0 and r != c:
                     cells.append(r)
+        counts = tuple(self._num_slots(r) for r in cells)
         return Slots(
             tuple(cells),
-            tuple(self._num_slots(r) for r in cells),
+            counts,
             ("own",) * len(cells),
             (tile,) * len(cells),
+            self._on_probs(cells, counts),
         )
 
     def neighbors(self, tile):
@@ -184,16 +232,18 @@ class TileLayout:
             r = self.padded_core(tile).intersect(self.block(other))
             rects.append(r)
             blocks.append(other)
+        counts = tuple(self._num_slots(r) for r in rects)
         return Slots(
             tuple(rects),
-            tuple(self._num_slots(r) for r in rects),
+            counts,
             ("pad",) * len(rects),
             tuple(blocks),
+            self._on_probs(rects, counts),
         )
 
     def global_slots(self):
         """All own slots of all tiles, in tile order (row-major)."""
-        out = Slots((), (), (), ())
+        out = Slots((), (), (), (), None if self.on_rate is None else ())
         for t in self.tiles:
             out = out + self.own_slots(t)
         return out
@@ -240,11 +290,14 @@ class TileLayout:
 
         For each unprocessed tile u != tile, the region
         (U_i window_i + r) n block(u) is split into disjoint rectangles.
-        The block's padding gets round(area * density) slots in total,
-        distributed over its rectangles by largest remainder, except that every
-        rectangle gets at least one slot (a rectangle without slots would leave
-        part of the region uncovered). So slot counts are integers and the
-        padding density is close to, never much below, the model's.
+        Plain slots: the block's padding gets round(area * density) slots in
+        total, distributed over its rectangles by largest remainder, except
+        that every rectangle gets at least one slot (a rectangle without slots
+        would leave part of the region uncovered). So slot counts are integers
+        and the padding density is close to, never much below, the model's.
+        Spike-and-slab slots: each rectangle is a cell with its own cap and
+        on-probability, so the expected number of sources is exactly
+        on_rate * area.
         """
         rects, counts, blocks = [], [], []
         for u in self.tiles:
@@ -254,13 +307,23 @@ class TileLayout:
             cells = _disjoint_union([p for p in pieces if p.area > 0])
             if not cells:
                 continue
-            exact = [x.area * self.density for x in cells]
-            alloc = [max(n, 1) for n in _largest_remainder(exact)]
+            if self.on_rate is not None:
+                # spike-and-slab: each rectangle is a cell with its own cap
+                alloc = [self._num_slots(x) for x in cells]
+            else:
+                exact = [x.area * self.density for x in cells]
+                alloc = [max(n, 1) for n in _largest_remainder(exact)]
             for x, n in zip(cells, alloc):
                 rects.append(x)
                 counts.append(n)
                 blocks.append(u)
-        return Slots(tuple(rects), tuple(counts), ("pad",) * len(rects), tuple(blocks))
+        return Slots(
+            tuple(rects),
+            tuple(counts),
+            ("pad",) * len(rects),
+            tuple(blocks),
+            self._on_probs(rects, counts),
+        )
 
     def window_mask(self, window):
         """Bounding Rect of a union of Rects and a [h, w] bool pixel mask."""

@@ -652,6 +652,22 @@ def run_grouped_checkerboard(
 DUMMY_CELL = -1.0e4
 
 
+def _cap_hit(own, fluxes):
+    """Posterior probability that all slots of one of the tile's own cells are
+    on, maximized over its cells (spike-and-slab slots). Large values mean the
+    cap (slots per cell) may be truncating the tile's count posterior.
+
+    Args:
+        own: the tile's own Slots; fluxes [B1, n, d_own] in own-slot order
+    """
+    on = fluxes > 0
+    out, k = 0.0, 0
+    for c in own.counts:
+        out = max(out, on[..., k : k + c].all(-1).float().mean().item())
+        k += c
+    return out
+
+
 def _non_interacting(layout, tiles, windows, r):
     """True if no tile's own sources (its block, dilated by the PSF reach r)
     can light another tile's window."""
@@ -676,9 +692,11 @@ def run_checkerboard(
     r,
     w_processed=None,
     tiles_per_batch=None,
+    valid=None,
+    fixed_light=None,
     **smc_kwargs,
 ):
-    """Grouped conditional checkerboard SMC on an n x n grid of tiles.
+    """Grouped conditional checkerboard SMC on a grid of tiles.
 
     Same target and window/padding rule as run_grouped_checkerboard, with the
     tiles of one color sampled in parallel. Validity:
@@ -696,6 +714,17 @@ def run_checkerboard(
     The tiles of a color are batched into TemperedSMC runs of up to
     tiles_per_batch tiles (default: all of them), padded to a common slot
     count and window (see the batching comment below).
+
+    If the layout has an on_rate, slots are spike-and-slab (smcdet/prior.py):
+    "off" slots have flux exactly 0, and smc_kwargs must include
+    prior_proposal_prob > 0.
+
+    Args:
+        image: [H, W] pixels (layout.region_shape)
+        valid: optional [H, W] bool; pixels where it is False (e.g. near
+            saturated stars) are excluded from every likelihood
+        fixed_light: optional [H, W] light (ADU above background) of known
+            sources that are not inferred, added to every window's rate
 
     Returns:
         locs [K*M, d_global, 2], fluxes [K*M, d_global] in the layout's global
@@ -753,7 +782,8 @@ def run_checkerboard(
             )
             h = max(spec[t]["win"].h1 - spec[t]["win"].h0 for t in ts)
             ww = max(spec[t]["win"].w1 - spec[t]["win"].w0 for t in ts)
-            lows, highs, images, masks, origins, bases, d_owns = (
+            lows, highs, images, masks, origins, bases, d_owns, ons = (
+                [],
                 [],
                 [],
                 [],
@@ -762,12 +792,17 @@ def run_checkerboard(
                 [],
                 [],
             )
+            need_base = not first or fixed_light is not None
             for t in ts:
                 s = spec[t]
                 lo, hi = (s["own"] + s["pads"]).low_high()
                 extra = d_max - lo.shape[0]
                 lo = torch.cat([lo, torch.full((extra, 2), DUMMY_CELL)])
                 hi = torch.cat([hi, torch.full((extra, 2), DUMMY_CELL + 1.0)])
+                on = (s["own"] + s["pads"]).on_prob()
+                if on is not None:
+                    # dummy slots are never on
+                    ons.append(torch.cat([on, torch.zeros(extra)])[None].expand(B1, -1))
                 lows.append(lo[None].expand(B1, -1, -1))
                 highs.append(hi[None].expand(B1, -1, -1))
                 th = s["win"].h1 - s["win"].h0
@@ -776,32 +811,48 @@ def run_checkerboard(
                 img[:th, :tw] = crop(image, s["win"])
                 msk = torch.zeros(h, ww, dtype=torch.bool)
                 msk[:th, :tw] = s["mask"]
+                if valid is not None:
+                    msk[:th, :tw] &= crop(valid, s["win"])
                 images.append(img[None].expand(B1, h, ww))
                 masks.append(msk[None, None].expand(B1, 1, h, ww))
                 o = torch.tensor([[s["win"].h0, s["win"].w0]]).float()
                 origins.append(o.expand(B1, 2))
                 d_owns.append(s["own"].num_slots)
-                if not first:
-                    reach = [
-                        p
-                        for p in processed
-                        if _dilate(layout.block(p), R).intersect(s["win"]).area > 0
-                    ]
-                    cl = torch.cat([history[p][0][idx] for p in reach], dim=1)
-                    cf = torch.cat([history[p][1][idx] for p in reach], dim=1)
-                    bases.append(
-                        pixel_model.render(
-                            cl[:, None], cf[:, None], o.expand(K, 2), h, ww
+                if need_base:
+                    # fixed light: background, known sources, processed tiles
+                    base = torch.full((B1, 1, h, ww), float(pixel_model.background))
+                    if fixed_light is not None:
+                        fl = torch.zeros(h, ww)
+                        fl[:th, :tw] = crop(fixed_light, s["win"])
+                        base = base + fl
+                    if not first:
+                        reach = [
+                            p
+                            for p in processed
+                            if _dilate(layout.block(p), R).intersect(s["win"]).area > 0
+                        ]
+                        cl = torch.cat([history[p][0][idx] for p in reach], dim=1)
+                        cf = torch.cat([history[p][1][idx] for p in reach], dim=1)
+                        base = base + (
+                            pixel_model.render(
+                                cl[:, None], cf[:, None], o.expand(K, 2), h, ww
+                            )
+                            - pixel_model.background
                         )
-                    )
-            prior = CellPrior(torch.cat(lows), torch.cat(highs), **flux_kwargs)
+                    bases.append(base)
+            prior = CellPrior(
+                torch.cat(lows),
+                torch.cat(highs),
+                **flux_kwargs,
+                on_prob=torch.cat(ons) if ons else None,
+            )
             term = PixelTerm(
                 image=torch.cat(images),
                 origin=torch.cat(origins),
                 slot_mask=torch.ones(prior.num_slots, dtype=torch.bool),
                 a=0.0,
                 b=1.0,
-                base_rate=None if first else torch.cat(bases),
+                base_rate=torch.cat(bases) if need_base else None,
                 pixel_mask=torch.cat(masks),
             )
             start = time.perf_counter()
@@ -825,6 +876,15 @@ def run_checkerboard(
                     num_window_pixels=[int(spec[t]["mask"].sum()) for t in ts],
                     batch_window=(h, ww),
                     cost=dict(smc.cost),
+                    cap_hit=[
+                        _cap_hit(
+                            spec[t]["own"],
+                            fluxes[q * B1 : (q + 1) * B1, :, : d_owns[q]],
+                        )
+                        for q, t in enumerate(ts)
+                    ]
+                    if ons
+                    else None,
                 )
             )
             for q, t in enumerate(ts):

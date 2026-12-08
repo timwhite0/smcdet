@@ -144,17 +144,23 @@ class M71Prior(PoissonProcessPrior):
 
 
 class CellPrior(object):
-    """Fixed-count prior with one rectangular cell per source slot.
+    """Prior with one rectangular cell per source slot.
 
-    Slot k of batch element b is uniform on the box [low[b, k], high[b, k]) and
-    has an independent TruncatedPareto(flux_alpha, flux_lower, flux_upper) flux.
+    Slot k of batch element b has a location uniform on the box
+    [low[b, k], high[b, k]) and an independent flux. By default every slot is
+    a source with a TruncatedPareto(flux_alpha, flux_lower, flux_upper) flux
+    (a fixed number of sources). With ``on_prob``, the flux prior is
+    spike-and-slab: with probability on_prob[b, k] the slot is "on" and its
+    flux is TruncatedPareto, otherwise its flux is exactly 0 (no source), so
+    the number of sources in a cell of S slots is Binomial(S, on_prob).
     See smcdet/cells.py.
 
     Args:
         low, high: [B, d, 2] per-slot location bounds
+        on_prob: optional [B, d] per-slot probabilities of being on
     """
 
-    def __init__(self, low, high, flux_alpha, flux_lower, flux_upper):
+    def __init__(self, low, high, flux_alpha, flux_lower, flux_upper, on_prob=None):
         self.low = low.float()
         self.high = high.float()
         self.flux_alpha = flux_alpha
@@ -162,6 +168,13 @@ class CellPrior(object):
         self.flux_upper = flux_upper
         self.flux_prior = TruncatedPareto(flux_alpha, flux_lower, flux_upper)
         self.log_area = (self.high - self.low).prod(-1).log().sum(-1)  # [B]
+        if on_prob is not None:
+            on_prob = on_prob.float()
+            if on_prob.shape != self.low.shape[:2]:
+                raise ValueError("on_prob must have shape [B, d]")
+            if ((on_prob < 0) | (on_prob > 1)).any():
+                raise ValueError("on_prob must lie in [0, 1]")
+        self.on_prob = on_prob
 
     @property
     def batch_size(self):
@@ -171,22 +184,51 @@ class CellPrior(object):
     def num_slots(self):
         return self.low.shape[1]
 
+    @property
+    def spike_and_slab(self):
+        return self.on_prob is not None
+
+    def sample_slot(self, j, num_catalogs):
+        """Draw slot j's location and flux from its prior: [B, N, 2], [B, N]."""
+        B, N = self.batch_size, num_catalogs
+        lo, hi = self.low[:, j].unsqueeze(1), self.high[:, j].unsqueeze(1)
+        locs = lo + torch.rand(B, N, 2) * (hi - lo)
+        fluxes = self.flux_prior.sample([B, N]).clamp(
+            min=self.flux_lower, max=self.flux_upper
+        )
+        if self.on_prob is not None:
+            on = torch.rand(B, N) < self.on_prob[:, j].unsqueeze(1)
+            fluxes = torch.where(on, fluxes, torch.zeros_like(fluxes))
+        return locs, fluxes
+
     def sample(self, num_catalogs):
         B, d = self.batch_size, self.num_slots
         u = torch.rand(B, num_catalogs, d, 2)
         locs = self.low.unsqueeze(1) + u * (self.high - self.low).unsqueeze(1)
         fluxes = self.flux_prior.sample([B, num_catalogs, d])
         fluxes = fluxes.clamp(min=self.flux_lower, max=self.flux_upper)
+        if self.on_prob is not None:
+            on = torch.rand(B, num_catalogs, d) < self.on_prob.unsqueeze(1)
+            fluxes = torch.where(on, fluxes, torch.zeros_like(fluxes))
         return locs, fluxes
 
     def log_prob(self, locs, fluxes):
-        """locs [B, N, d, 2], fluxes [B, N, d] -> [B, N]."""
+        """locs [B, N, d, 2], fluxes [B, N, d] -> [B, N].
+
+        With on_prob, the density is with respect to Lebesgue measure on
+        locations times (Lebesgue + a point mass at 0) on each flux.
+        """
         in_box = (
             (locs >= self.low.unsqueeze(1)) & (locs <= self.high.unsqueeze(1))
         ).all(-1)
         in_flux = (fluxes >= self.flux_lower) & (fluxes <= self.flux_upper)
-        ok = (in_box & in_flux).all(-1)
         f = fluxes.clamp(min=self.flux_lower, max=self.flux_upper)
         lp = self.flux_prior.logpdf_norm_const - (self.flux_alpha + 1) * f.log()
+        if self.on_prob is not None:
+            q = self.on_prob.unsqueeze(1)
+            off = fluxes == 0
+            lp = torch.where(off, torch.log1p(-q), torch.log(q) + lp)
+            in_flux = in_flux | off
+        ok = (in_box & in_flux).all(-1)
         out = lp.sum(-1) - self.log_area.unsqueeze(-1)
         return torch.where(ok, out, torch.full_like(out, -torch.inf))

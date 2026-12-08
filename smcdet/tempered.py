@@ -213,6 +213,11 @@ class TemperedSMC(object):
             raise ValueError("flux_proposal must be 'linear' or 'log'")
         self.flux_proposal = flux_proposal
         self.prior_proposal_prob = prior_proposal_prob
+        if getattr(prior, "spike_and_slab", False) and prior_proposal_prob <= 0:
+            raise ValueError(
+                "a spike-and-slab prior needs prior_proposal_prob > 0: random "
+                "walks never turn an off slot on"
+            )
         self.cost = dict(mh_proposals=0, dense_pixel_evals=0, patch_pixel_evals=0)
 
         for t in terms:
@@ -313,11 +318,15 @@ class TemperedSMC(object):
 
     def _mh_step(self, j):
         lj = self.locs[:, :, j]  # [B, N, 2]
-        fj = self.fluxes[:, :, j]  # [B, N]
+        fj_cur = self.fluxes[:, :, j]  # [B, N]
         lo_l = self.prior.low[:, j].unsqueeze(1)  # [B, 1, 2]
         hi_l = self.prior.high[:, j].unsqueeze(1)
         lo_f = torch.tensor(float(self.prior.flux_lower))
         hi_f = torch.tensor(float(self.prior.flux_upper))
+        # spike-and-slab: random walks move only "on" slots (flux > 0); "off"
+        # slots (flux exactly 0) change only through prior proposals
+        on = fj_cur > 0 if self.prior.spike_and_slab else None
+        fj = fj_cur if on is None else torch.where(on, fj_cur, lo_f)
 
         # random-walk proposal
         lp = _truncnorm_sample(lj, self.locs_stdev, lo_l, hi_l)
@@ -346,14 +355,19 @@ class TemperedSMC(object):
             )
         # uniform location prior within the cell cancels; Pareto flux prior:
         log_ratio = -(self.prior.flux_alpha + 1) * (fp.log() - fj.log()) + log_q_ratio
+        if on is not None:
+            # the random walk leaves "off" slots unchanged (an identity move);
+            # from "on" slots it stays on, where the on-probability cancels
+            lp = torch.where(on[..., None], lp, lj)
+            fp = torch.where(on, fp, fj_cur)
+            log_ratio = torch.where(on, log_ratio, torch.zeros_like(log_ratio))
+            fj = fj_cur
 
         if self.prior_proposal_prob > 0:
-            # independence proposal from the slot's prior: prior/proposal cancel
+            # independence proposal from the slot's prior (spike-and-slab if
+            # the prior has on-probabilities): prior/proposal cancel
             use_prior = torch.rand(self.B, self.N) < self.prior_proposal_prob
-            lp_prior = lo_l + torch.rand(self.B, self.N, 2) * (hi_l - lo_l)
-            fp_prior = self.prior.flux_prior.sample([self.B, self.N]).clamp(
-                min=lo_f, max=hi_f
-            )
+            lp_prior, fp_prior = self.prior.sample_slot(j, self.N)
             lp = torch.where(use_prior[..., None], lp_prior, lp)
             fp = torch.where(use_prior, fp_prior, fp)
             log_ratio = torch.where(use_prior, torch.zeros_like(log_ratio), log_ratio)
@@ -437,8 +451,9 @@ def run_reference(image, layout, pixel_model, flux_kwargs, num_particles, **smc_
     """One tempered SMC run on the whole region with all of the layout's slots.
 
     Args:
-        image: [H, W] pixels of the region (H = W = layout.region_dim)
-        flux_kwargs: flux_alpha, flux_lower, flux_upper for CellPrior
+        image: [H, W] pixels of the region (layout.region_shape)
+        flux_kwargs: flux_alpha, flux_lower, flux_upper for CellPrior (the
+            slots are spike-and-slab if the layout has an on_rate)
 
     Returns:
         locs [N, d, 2], fluxes [N, d], and the TemperedSMC object
@@ -447,7 +462,10 @@ def run_reference(image, layout, pixel_model, flux_kwargs, num_particles, **smc_
 
     slots = layout.global_slots()
     low, high = slots.low_high()
-    prior = CellPrior(low[None], high[None], **flux_kwargs)
+    on = slots.on_prob()
+    prior = CellPrior(
+        low[None], high[None], **flux_kwargs, on_prob=None if on is None else on[None]
+    )
     rect = layout.image_rect
     term = PixelTerm(
         image=crop(image, rect)[None],
