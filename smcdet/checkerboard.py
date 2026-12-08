@@ -734,7 +734,7 @@ def run_checkerboard(
 
     from smcdet.cells import _dilate
     from smcdet.prior import CellPrior
-    from smcdet.tempered import PixelTerm, TemperedSMC, crop
+    from smcdet.tempered import PixelTerm, TemperedSMC, _sync, crop
 
     if w_processed is None:
         w_processed = r
@@ -774,6 +774,7 @@ def run_checkerboard(
         step = tiles_per_batch or len(tiles)
         new = {}
         for b0 in range(0, len(tiles), step):
+            setup_start = time.perf_counter()
             ts = tiles[b0 : b0 + step]
             B1 = 1 if first else K  # batch size per tile
             n = P if first else M
@@ -855,9 +856,12 @@ def run_checkerboard(
                 base_rate=torch.cat(bases) if need_base else None,
                 pixel_mask=torch.cat(masks),
             )
+            _sync()
             start = time.perf_counter()
+            setup_seconds = start - setup_start  # windows, priors, fixed light
             smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
             locs, fluxes = smc.run()  # [len(ts) * B1, n, d_max]
+            _sync()
             diagnostics.append(
                 dict(
                     stage=f"color{c}",
@@ -876,6 +880,11 @@ def run_checkerboard(
                     num_window_pixels=[int(spec[t]["mask"].sum()) for t in ts],
                     batch_window=(h, ww),
                     cost=dict(smc.cost),
+                    setup_seconds=setup_seconds,
+                    num_particles=n,
+                    batch_size=len(ts) * B1,
+                    timers=dict(getattr(smc, "timers", {})),
+                    stats=list(getattr(smc, "stats_history", [])),
                     cap_hit=[
                         _cap_hit(
                             spec[t]["own"],

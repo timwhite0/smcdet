@@ -115,7 +115,7 @@ def main():
         **SMC_DEFAULTS,
     )
     if dev.type == "cuda":
-        torch.cuda.synchronize()
+        torch.cuda.synchronize(dev)
     seconds = time.perf_counter() - start
     out = dict(
         settings=vars(args),

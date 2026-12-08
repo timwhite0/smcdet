@@ -19,6 +19,7 @@ N particles and d source slots. locs are [B, N, d, 2] and fluxes are [B, N, d].
 """
 
 import math
+import time
 import warnings
 from dataclasses import dataclass
 
@@ -74,6 +75,57 @@ class PixelModel(object):
         Matches M71ImageModel.psf: the PSF is evaluated at pixel centers and
         truncated to the (2R+1) x (2R+1) square of pixels around floor(loc).
         """
+        B, N = fluxes.shape
+        out = self.contribution_flat(
+            locs.reshape(B * N, 2),
+            fluxes.reshape(B * N),
+            origin[:, None, :].expand(B, N, 2).reshape(B * N, 2),
+            h,
+            w,
+        )
+        return out.reshape(B, N, h, w)
+
+    def contribution_flat(self, locs, fluxes, origin, h, w):
+        """Light (ADU) of S sources, each over its own pixel window.
+
+        locs [S, 2], fluxes [S], origin [S, 2] -> [S, h, w]
+
+        The PSF is (exp(-r^2 / 2 s1) + b exp(-r^2 / 2 s2)
+        + p0 (1 + r^2 / (beta sp))^(-beta / 2)) / (1 + b + p0) / Z. The two
+        Gaussian terms are separable in rows and columns, so they are
+        evaluated on [S, h] and [S, w] and multiplied out; only the power-law
+        term is evaluated on the full grid.
+        """
+        m = self._m71
+        ar_h = torch.arange(h)
+        ar_w = torch.arange(w)
+        pix_h = origin[:, 0:1] + ar_h  # [S, h]
+        pix_w = origin[:, 1:2] + ar_w  # [S, w]
+        lh, lw = locs[:, 0:1], locs[:, 1:2]  # [S, 1]
+        dh2 = (pix_h + 0.5 - lh) ** 2  # [S, h]
+        dw2 = (pix_w + 0.5 - lw) ** 2  # [S, w]
+        R = self.psf_radius
+        mh = ((pix_h - lh.floor()).abs() <= R).to(dh2.dtype)
+        mw = ((pix_w - lw.floor()).abs() <= R).to(dw2.dtype)
+        a1, a2 = -0.5 / m.sigma1, -0.5 / m.sigma2
+        g = ((dh2 * a1).exp() * mh)[:, :, None] * ((dw2 * a1).exp() * mw)[:, None, :]
+        g = torch.addcmul(
+            g,
+            ((dh2 * a2).exp() * mh)[:, :, None],
+            ((dw2 * a2).exp() * mw)[:, None, :],
+            value=float(m.b),
+        )
+        c = 1.0 / (m.beta * m.sigmap)
+        tail = ((1.0 + dh2 * c)[:, :, None] + (dw2 * c)[:, None, :]) ** (-m.beta / 2)
+        g = torch.addcmul(g, tail * mh[:, :, None], mw[:, None, :], value=float(m.p0))
+        amp = fluxes * (
+            self.adu_per_nmgy / ((1 + m.b + m.p0) * m.psf_normalizing_constant)
+        )
+        return g * amp[:, None, None]
+
+    def contribution_reference(self, locs, fluxes, origin, h, w):
+        """The original, unoptimized evaluation of ``contribution`` (kept as a
+        reference for tests)."""
         pix_h = origin[:, 0:1] + torch.arange(h)  # [B, h]
         pix_w = origin[:, 1:2] + torch.arange(w)  # [B, w]
         lh, lw = locs[..., 0], locs[..., 1]  # [B, N]
@@ -142,6 +194,13 @@ class PixelTerm:
         return self.image.shape[-2], self.image.shape[-1]
 
 
+def _sync():
+    """Wait for queued GPU work on the default device (for timing)."""
+    dev = torch.get_default_device()
+    if dev.type == "cuda":
+        torch.cuda.synchronize(dev)
+
+
 def _truncnorm_sample(mu, sigma, lo, hi):
     a = ndtr((lo - mu) / sigma)
     b = ndtr((hi - mu) / sigma)
@@ -182,6 +241,9 @@ class TemperedSMC(object):
         max_iters: maximum number of SMC iterations
     """
 
+    # elements per tensor when rendering several slots' light at once
+    CHUNK_ELEMENTS = 3e7
+
     def __init__(
         self,
         prior,
@@ -196,6 +258,7 @@ class TemperedSMC(object):
         max_iters=200,
         flux_proposal="linear",
         prior_proposal_prob=0.0,
+        profile=False,
     ):
         self.prior = prior
         self.pm = pixel_model
@@ -219,12 +282,42 @@ class TemperedSMC(object):
                 "walks never turn an off slot on"
             )
         self.cost = dict(mh_proposals=0, dense_pixel_evals=0, patch_pixel_evals=0)
+        # profiling (off by default): wall time per section, synchronizing the
+        # GPU at each boundary, and proposal/acceptance counts per SMC iteration
+        self.profile = profile
+        self.timers = {}
+        self.stats = {}
+        self.stats_history = []
 
         for t in terms:
             if t.slot_mask.shape != (self.d,):
                 raise ValueError("slot_mask must have shape [d]")
             if t.image.shape[0] != self.B or t.origin.shape != (self.B, 2):
                 raise ValueError("term image/origin batch size must equal B")
+
+    # ----- profiling -----
+
+    def _tick(self):
+        if not self.profile:
+            return None
+        _sync()
+        return time.perf_counter()
+
+    def _tock(self, key, t0):
+        """Add the time since t0 to timers[key]; returns a new start time."""
+        if not self.profile:
+            return None
+        _sync()
+        now = time.perf_counter()
+        self.timers[key] = self.timers.get(key, 0.0) + now - t0
+        return now
+
+    def _stat(self, key, mask, accept=None):
+        """Count proposals in mask (and, of those, the accepted ones)."""
+        self.stats[key] = self.stats.get(key, 0) + int(mask.sum())
+        if accept is not None:
+            k = key + "_acc"
+            self.stats[k] = self.stats.get(k, 0) + int((mask & accept).sum())
 
     # ----- likelihood caches -----
 
@@ -316,23 +409,36 @@ class TemperedSMC(object):
 
     # ----- mutation -----
 
-    def _mh_step(self, j):
-        lj = self.locs[:, :, j]  # [B, N, 2]
-        fj_cur = self.fluxes[:, :, j]  # [B, N]
-        lo_l = self.prior.low[:, j].unsqueeze(1)  # [B, 1, 2]
-        hi_l = self.prior.high[:, j].unsqueeze(1)
+    def _propose_sweep(self):
+        """Proposals for every slot, given the current state.
+
+        A sweep updates each slot once, in order, and a slot's proposal
+        depends only on that slot's own current state, which cannot change
+        before its turn. So all proposals of a sweep can be drawn up front in
+        one batched call; the Markov kernel is the same as drawing them slot
+        by slot.
+
+        Returns:
+            lp [B, N, d, 2], fp [B, N, d]: proposed locations and fluxes
+            log_ratio [B, N, d]: log of (prior ratio x proposal ratio), i.e.
+                the MH log ratio without the likelihood
+            use_prior [B, N, d] bool (or None): prior (independence) proposals
+        """
+        L, F = self.locs, self.fluxes
+        lo_l = self.prior.low.unsqueeze(1)  # [B, 1, d, 2]
+        hi_l = self.prior.high.unsqueeze(1)
         lo_f = torch.tensor(float(self.prior.flux_lower))
         hi_f = torch.tensor(float(self.prior.flux_upper))
         # spike-and-slab: random walks move only "on" slots (flux > 0); "off"
         # slots (flux exactly 0) change only through prior proposals
-        on = fj_cur > 0 if self.prior.spike_and_slab else None
-        fj = fj_cur if on is None else torch.where(on, fj_cur, lo_f)
+        on = F > 0 if self.prior.spike_and_slab else None
+        fj = F if on is None else torch.where(on, F, lo_f)
 
         # random-walk proposal
-        lp = _truncnorm_sample(lj, self.locs_stdev, lo_l, hi_l)
-        log_q_ratio = _truncnorm_logpdf(lj, lp, self.locs_stdev, lo_l, hi_l).sum(
+        lp = _truncnorm_sample(L, self.locs_stdev, lo_l, hi_l)
+        log_q_ratio = _truncnorm_logpdf(L, lp, self.locs_stdev, lo_l, hi_l).sum(
             -1
-        ) - _truncnorm_logpdf(lp, lj, self.locs_stdev, lo_l, hi_l).sum(-1)
+        ) - _truncnorm_logpdf(lp, L, self.locs_stdev, lo_l, hi_l).sum(-1)
         if self.flux_proposal == "linear":
             fp = _truncnorm_sample(fj, self.fluxes_stdev, lo_f, hi_f)
             log_q_ratio = (
@@ -358,51 +464,139 @@ class TemperedSMC(object):
         if on is not None:
             # the random walk leaves "off" slots unchanged (an identity move);
             # from "on" slots it stays on, where the on-probability cancels
-            lp = torch.where(on[..., None], lp, lj)
-            fp = torch.where(on, fp, fj_cur)
+            lp = torch.where(on[..., None], lp, L)
+            fp = torch.where(on, fp, F)
             log_ratio = torch.where(on, log_ratio, torch.zeros_like(log_ratio))
-            fj = fj_cur
 
+        use_prior = None
         if self.prior_proposal_prob > 0:
             # independence proposal from the slot's prior (spike-and-slab if
             # the prior has on-probabilities): prior/proposal cancel
-            use_prior = torch.rand(self.B, self.N) < self.prior_proposal_prob
-            lp_prior, fp_prior = self.prior.sample_slot(j, self.N)
+            use_prior = torch.rand(self.B, self.N, self.d) < self.prior_proposal_prob
+            lp_prior, fp_prior = self.prior.sample(self.N)
             lp = torch.where(use_prior[..., None], lp_prior, lp)
             fp = torch.where(use_prior, fp_prior, fp)
             log_ratio = torch.where(use_prior, torch.zeros_like(log_ratio), log_ratio)
+        return lp, fp, log_ratio, use_prior
 
-        new_rates, new_lls = [], []
-        for t, rate, ll in zip(self.terms, self.rates, self.logliks):
-            if not t.slot_mask[j]:
-                new_rates.append(None)
-                new_lls.append(None)
-                continue
-            h, w = t.shape
-            self._count(h, w, 2)
-            old_c = self.pm.contribution(lj, fj, t.origin, h, w)
-            new_c = self.pm.contribution(lp, fp, t.origin, h, w)
-            r = rate - old_c + new_c
-            nll = self.pm.loglik(t.image, r, t.pixel_mask)
-            log_ratio = log_ratio + self._coef(t) * (nll - ll)
-            new_rates.append(r)
-            new_lls.append(nll)
+    def _contributions(self, t, locs, fluxes):
+        """Light of several slots over term t's window.
 
-        accept = torch.rand_like(log_ratio).log() < log_ratio  # [B, N]
-        self.locs[:, :, j] = torch.where(accept[..., None], lp, lj)
-        self.fluxes[:, :, j] = torch.where(accept, fp, fj)
-        for k, (r, nll) in enumerate(zip(new_rates, new_lls)):
-            if r is not None:
-                self.rates[k] = torch.where(accept[..., None, None], r, self.rates[k])
-                self.logliks[k] = torch.where(accept, nll, self.logliks[k])
-        return accept
+        locs [B, N, C, 2], fluxes [B, N, C] -> [B, N, C, h, w]
+
+        Slots with flux 0 (spike-and-slab "off" slots) emit no light and are
+        not rendered.
+        """
+        B, N, C = fluxes.shape
+        h, w = t.shape
+        b_i, n_i, c_i = torch.nonzero(fluxes > 0, as_tuple=True)
+        flat = self.pm.contribution_flat(
+            locs[b_i, n_i, c_i], fluxes[b_i, n_i, c_i], t.origin[b_i], h, w
+        )
+        if b_i.numel() == B * N * C:
+            return flat.reshape(B, N, C, h, w)
+        out = torch.zeros(B, N, C, h, w)
+        out[b_i, n_i, c_i] = flat
+        return out
+
+    def _sweep(self):
+        """One MH sweep: update every slot once, in order. Returns the
+        per-batch sum over slots of the acceptance rates, [B]."""
+        t0 = self._tick()
+        lp, fp, lr0, use_prior = self._propose_sweep()
+        t0 = self._tock("proposal", t0)
+        acc = torch.zeros(self.B)
+        # the old and new light of the slots is rendered for several slots at
+        # a time, limited by memory (CHUNK_ELEMENTS per tensor)
+        in_term = [t.slot_mask.tolist() for t in self.terms]
+        hw = max([t.shape[0] * t.shape[1] for t in self.terms], default=1)
+        chunk = max(1, int(self.CHUNK_ELEMENTS // (self.B * self.N * hw)))
+        for c0 in range(0, self.d, chunk):
+            c1 = min(c0 + chunk, self.d)
+            old_cs, new_cs = [], []
+            for t in self.terms:
+                n_in = int(t.slot_mask[c0:c1].sum())
+                if n_in == 0:
+                    old_cs.append(None)
+                    new_cs.append(None)
+                    continue
+                self._count(*t.shape, 2 * n_in)
+                old_cs.append(
+                    self._contributions(
+                        t, self.locs[:, :, c0:c1], self.fluxes[:, :, c0:c1]
+                    )
+                )
+                new_cs.append(self._contributions(t, lp[:, :, c0:c1], fp[:, :, c0:c1]))
+            t0 = self._tock("psf", t0)
+            for j in range(c0, c1):
+                k = j - c0
+                lj, fj = self.locs[:, :, j], self.fluxes[:, :, j]
+                lpj, fpj = lp[:, :, j], fp[:, :, j]
+                # Only proposals that change the light need the likelihood: a
+                # slot that is off (flux 0) before and after emits no light
+                # either way, so its MH ratio is exactly 1 (prior and
+                # proposal cancel, or the proposal is the identity) and it is
+                # always accepted. The likelihood is evaluated only for the
+                # other particles, gathered into flat rows.
+                need = (fj > 0) | (fpj > 0)  # [B, N]
+                accept = ~need
+                b_i, n_i = torch.nonzero(need, as_tuple=True)
+                if b_i.numel() > 0:
+                    log_ratio = lr0[b_i, n_i, j]
+                    subs = []
+                    for q, (t, oc, nc) in enumerate(zip(self.terms, old_cs, new_cs)):
+                        if oc is None or not in_term[q][j]:
+                            subs.append(None)
+                            continue
+                        r = self.rates[q][b_i, n_i] - oc[b_i, n_i, k] + nc[b_i, n_i, k]
+                        mask = t.pixel_mask
+                        if mask is not None and mask.dim() == 4:
+                            mask = mask[b_i]  # [S, 1, h, w]
+                        nll = self.pm.loglik(t.image[b_i], r[:, None], mask)[:, 0]
+                        log_ratio = log_ratio + self._coef(t)[b_i, 0] * (
+                            nll - self.logliks[q][b_i, n_i]
+                        )
+                        subs.append((r, nll))
+                    t0 = self._tock("loglik", t0)
+                    acc_sub = torch.rand_like(log_ratio).log() < log_ratio  # [S]
+                    accept[b_i, n_i] = acc_sub
+                    b_a, n_a = b_i[acc_sub], n_i[acc_sub]
+                    for q, sub in enumerate(subs):
+                        if sub is not None:
+                            self.rates[q][b_a, n_a] = sub[0][acc_sub]
+                            self.logliks[q][b_a, n_a] = sub[1][acc_sub]
+                if self.profile:
+                    self._record_stats(lj, fj, lpj, fpj, use_prior, j, accept)
+                self.locs[:, :, j] = torch.where(accept[..., None], lpj, lj)
+                self.fluxes[:, :, j] = torch.where(accept, fpj, fj)
+                acc = acc + accept.float().mean(-1)
+                t0 = self._tock("accept", t0)
+        return acc
+
+    def _record_stats(self, lj, fj, lpj, fpj, use_prior, j, accept):
+        changed = (fpj != fj) | (lpj != lj).any(-1)
+        is_on = fj > 0
+        prior_move = (
+            use_prior[:, :, j] if use_prior is not None else torch.zeros_like(is_on)
+        )
+        self._stat("proposals", torch.ones_like(is_on))
+        self._stat("noop", ~changed)
+        rw = changed & ~prior_move
+        self._stat("rw_bright", rw & (fj > 10), accept)
+        self._stat("rw_mid", rw & (fj > 1) & (fj <= 10), accept)
+        self._stat("rw_faint", rw & (fj <= 1), accept)
+        pm_ = changed & prior_move
+        self._stat("birth", pm_ & ~is_on & (fpj > 0), accept)
+        self._stat("death", pm_ & is_on & (fpj == 0), accept)
+        self._stat("relocate", pm_ & is_on & (fpj > 0), accept)
 
     def _mutate(self):
+        t0 = self._tick()
         self._recompute()  # avoid drift from incremental updates
+        self._tock("recompute", t0)
         acc = torch.zeros(self.B)
         for _ in range(self.num_sweeps):
-            for j in range(self.d):
-                acc = acc + self._mh_step(j).float().mean(-1)
+            acc = acc + self._sweep()
         self.cost["mh_proposals"] += self.B * self.N * self.num_sweeps * self.d
         self.acceptance_rate = acc / (self.num_sweeps * self.d)
 
@@ -434,10 +628,19 @@ class TemperedSMC(object):
                 )
                 break
             self.num_iters += 1
+            t0 = self._tick()
             self._resample()
+            self._tock("resample", t0)
+            self.stats = {}
             self._mutate()
             self.acceptance_history.append(self.acceptance_rate.clone())
+            if self.profile:
+                self.stats_history.append(
+                    dict(self.stats, tau=self.tau.mean().item(), iter=self.num_iters)
+                )
+            t0 = self._tick()
             self._reweight()
+            self._tock("reweight", t0)
         self._resample()
         return self.locs, self.fluxes
 

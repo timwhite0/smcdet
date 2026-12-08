@@ -93,8 +93,7 @@ def test_incremental_rates_match_recompute():
     smc.tau = torch.full((smc.B,), 0.7)
     smc._recompute()
     for _ in range(3):
-        for j in range(smc.d):
-            smc._mh_step(j)
+        smc._sweep()
     rates, lls = smc.rates, smc.logliks
     smc._recompute()
     assert torch.allclose(rates[0], smc.rates[0], rtol=1e-4, atol=1e-2)
@@ -183,3 +182,30 @@ def test_engine_matches_grid_posterior(true_flux, kernel):
     if p_detect_grid > 0.2:
         mean_h_smc = locs[0, det, 0, 0].mean().item()
         assert abs(mean_h_smc - mean_h_given_detect) < 0.1
+
+
+def test_sweep_does_not_depend_on_chunk_size(monkeypatch):
+    """Rendering the slots' light one slot or many slots at a time gives the
+    same chain."""
+    outs = []
+    for chunk in (1.0, 1e9):
+        monkeypatch.setattr(TemperedSMC, "CHUNK_ELEMENTS", chunk)
+        torch.manual_seed(3)
+        smc = _small_problem(num_particles=40)
+        outs.append(smc.run())
+    assert torch.equal(outs[0][0], outs[1][0])
+    assert torch.equal(outs[0][1], outs[1][1])
+
+
+def test_fast_contribution_matches_reference():
+    """The separable PSF evaluation equals the original formula."""
+    torch.manual_seed(0)
+    for R in (3, 8, 16):
+        pm = PixelModel(**{**M71, "psf_radius": R})
+        locs = torch.rand(3, 50, 2) * 30 - 5
+        fluxes = torch.rand(3, 50) * 500
+        origin = torch.tensor([[0.0, 0.0], [4.0, -2.0], [10.0, 7.0]])
+        a = pm.contribution(locs, fluxes, origin, 14, 11)
+        b = pm.contribution_reference(locs, fluxes, origin, 14, 11)
+        assert torch.allclose(a, b, rtol=1e-5, atol=1e-2)
+        assert (a[b == 0] == 0).all()  # same truncation
