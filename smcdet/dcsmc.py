@@ -79,41 +79,75 @@ def _ess(logw):
     return (2 * logw.logsumexp(-1) - (2 * logw).logsumexp(-1)).exp()
 
 
-def run_leaves(image, layout, pixel_model, flux_kwargs, num_particles, smc_kwargs):
-    tiles = layout.tiles
-    slots = [layout.own_slots(t) + layout.pad_slots(t) for t in tiles]
-    kinds = slots[0].per_slot("kinds")
-    for s in slots:
-        if s.per_slot("kinds") != kinds:
-            raise ValueError("leaves must share the same slot structure")
-    lows, highs = zip(*[s.low_high() for s in slots])
-    prior = CellPrior(torch.stack(lows), torch.stack(highs), **flux_kwargs)
-    windows = [layout.core(t) for t in tiles]
-    term = _term(image, windows, torch.ones(prior.num_slots, dtype=torch.bool), 0, 1)
-
-    start = time.perf_counter()
-    smc = TemperedSMC(prior, pixel_model, [term], num_particles, **smc_kwargs)
-    locs, fluxes = smc.run()
-    diag = dict(
-        stage="leaves",
-        seconds=time.perf_counter() - start,
-        num_iters=smc.num_iters,
-        log_normalizing_constant=smc.log_normalizing_constant.tolist(),
-    )
+def _stack(nodes):
+    """Concatenate single-structure NodeBatches into one batch."""
+    kinds = nodes[0].kinds
+    if any(n.kinds != kinds for n in nodes):
+        raise ValueError("can only stack nodes with the same slot structure")
     return NodeBatch(
-        tiles=[frozenset([t]) for t in tiles],
-        windows=windows,
+        tiles=[t for n in nodes for t in n.tiles],
+        windows=[w for n in nodes for w in n.windows],
         kinds=kinds,
-        pad_blocks=[
-            [b if k == "pad" else None for k, b in zip(kinds, s.per_slot("blocks"))]
-            for s in slots
-        ],
-        low=prior.low,
-        high=prior.high,
-        locs=locs,
-        fluxes=fluxes,
-        diagnostics=[diag],
+        pad_blocks=[p for n in nodes for p in n.pad_blocks],
+        low=torch.cat([n.low for n in nodes]),
+        high=torch.cat([n.high for n in nodes]),
+        locs=torch.cat([n.locs for n in nodes]),
+        fluxes=torch.cat([n.fluxes for n in nodes]),
     )
+
+
+def _split(batch):
+    return [batch.select([b]) for b in range(len(batch.tiles))]
+
+
+def run_leaves(image, layout, pixel_model, flux_kwargs, num_particles, smc_kwargs):
+    """One tempered SMC per tile, batched over tiles with the same slot
+    structure. Returns ({tile: single-node NodeBatch}, [diagnostics])."""
+    slots = {t: layout.own_slots(t) + layout.pad_slots(t) for t in layout.tiles}
+    groups = {}
+    for t in layout.tiles:
+        groups.setdefault(tuple(slots[t].per_slot("kinds")), []).append(t)
+    nodes, diags = {}, []
+    for kinds, tiles in groups.items():
+        kinds = list(kinds)
+        lows, highs = zip(*[slots[t].low_high() for t in tiles])
+        prior = CellPrior(torch.stack(lows), torch.stack(highs), **flux_kwargs)
+        windows = [layout.core(t) for t in tiles]
+        mask = torch.ones(prior.num_slots, dtype=torch.bool)
+        term = _term(image, windows, mask, 0, 1)
+        start = time.perf_counter()
+        smc = TemperedSMC(prior, pixel_model, [term], num_particles, **smc_kwargs)
+        locs, fluxes = smc.run()
+        diags.append(
+            dict(
+                stage="leaves",
+                num_nodes=len(tiles),
+                seconds=time.perf_counter() - start,
+                num_iters=smc.num_iters,
+                num_slots=prior.num_slots,
+                cost=dict(smc.cost),
+                log_normalizing_constant=smc.log_normalizing_constant.tolist(),
+            )
+        )
+        batch = NodeBatch(
+            tiles=[frozenset([t]) for t in tiles],
+            windows=windows,
+            kinds=kinds,
+            pad_blocks=[
+                [
+                    b if k == "pad" else None
+                    for k, b in zip(kinds, slots[t].per_slot("blocks"))
+                ]
+                for t in tiles
+            ],
+            low=prior.low,
+            high=prior.high,
+            locs=locs,
+            fluxes=fluxes,
+        )
+        for t, node in zip(tiles, _split(batch)):
+            nodes[t] = node
+    return nodes, diags
 
 
 def _bounding(r1, r2):
@@ -203,6 +237,8 @@ def merge(
         initial_ess_prop=initial_ess,
         num_slots=prior.num_slots,
         num_dropped=int(drop.sum()),
+        num_nodes=nb,
+        cost=dict(smc.cost),
     )
 
     return NodeBatch(
@@ -221,6 +257,42 @@ def merge(
     )
 
 
+def _drop_signature(A, Bn):
+    """The merge's batching key: slot structures and drop pattern."""
+    tiles = A.tiles[0] | Bn.tiles[0]
+    kinds = A.kinds + Bn.kinds
+    pads = A.pad_blocks[0] + Bn.pad_blocks[0]
+    drop = tuple(k == "pad" and pb in tiles for k, pb in zip(kinds, pads))
+    return (tuple(A.kinds), tuple(Bn.kinds), drop)
+
+
+def merge_pairs(pairs, image, pixel_model, flux_kwargs, N, smc_kwargs, naive, label):
+    """Merge a list of (A, B) single-node pairs, batching pairs that share a
+    slot structure and drop pattern. Returns (merged nodes in order, diags)."""
+    groups = {}
+    for idx, (a, b) in enumerate(pairs):
+        groups.setdefault(_drop_signature(a, b), []).append(idx)
+    out, diags = [None] * len(pairs), []
+    for idxs in groups.values():
+        A = _stack([pairs[i][0] for i in idxs])
+        Bn = _stack([pairs[i][1] for i in idxs])
+        m = merge(
+            A,
+            Bn,
+            image,
+            pixel_model,
+            flux_kwargs,
+            N,
+            smc_kwargs,
+            naive=naive,
+            label=label,
+        )
+        diags.append(m.diagnostics[-1])
+        for i, node in zip(idxs, _split(m)):
+            out[i] = node
+    return out, diags
+
+
 def run_dcsmc(
     image,
     layout,
@@ -230,32 +302,74 @@ def run_dcsmc(
     naive=False,
     **smc_kwargs,
 ):
-    """DC-SMC on a 2x2 grid of tiles: leaves, two horizontal merges (batched),
-    then one vertical merge.
+    """DC-SMC on an n x n grid of tiles.
+
+    Leaves are merged pairwise along rows (adjacent columns), then along
+    columns (adjacent rows), alternating until one node remains; an odd node
+    at the end of a row or column is carried to the next level unmerged.
+    Merges at a level are batched when they share a slot structure.
 
     Returns:
-        locs [N, 72, 2], fluxes [N, 72] in the layout's global slot order, and
-        a list of per-stage diagnostics
+        locs [N, d, 2], fluxes [N, d] in the layout's global slot order
+        (layout.global_slots()), and a list of per-stage diagnostics
     """
-    if layout.n != 2:
-        raise NotImplementedError("run_dcsmc currently supports a 2x2 grid")
     args = (image, pixel_model, flux_kwargs, num_particles, smc_kwargs)
-    leaves = run_leaves(
+    leaves, diags = run_leaves(
         image, layout, pixel_model, flux_kwargs, num_particles, smc_kwargs
     )
-    # layout.tiles is row-major: (0,0), (0,1), (1,0), (1,1)
-    halves = merge(
-        leaves.select([0, 2]), leaves.select([1, 3]), *args, naive=naive, label="level1"
-    )
-    root = merge(
-        halves.select([0]), halves.select([1]), *args, naive=naive, label="level2"
-    )
+    grid = [[leaves[(i, j)] for j in range(layout.n)] for i in range(layout.n)]
+    level, axis = 0, 1  # 1: merge adjacent columns; 0: adjacent rows
+    while len(grid) > 1 or len(grid[0]) > 1:
+        if (axis == 1 and len(grid[0]) == 1) or (axis == 0 and len(grid) == 1):
+            axis = 1 - axis
+            continue
+        level += 1
+        if axis == 1:
+            pairs = [
+                (row[c], row[c + 1]) for row in grid for c in range(0, len(row) - 1, 2)
+            ]
+        else:
+            pairs = [
+                (grid[r][c], grid[r + 1][c])
+                for r in range(0, len(grid) - 1, 2)
+                for c in range(len(grid[0]))
+            ]
+        merged, d = merge_pairs(pairs, *args, naive=naive, label=f"level{level}")
+        diags += d
+        it = iter(merged)
+        if axis == 1:
+            grid = [
+                [next(it) for _ in range(0, len(row) - 1, 2)]
+                + ([row[-1]] if len(row) % 2 else [])
+                for row in grid
+            ]
+        else:
+            new = [[next(it) for _ in grid[0]] for _ in range(0, len(grid) - 1, 2)]
+            if len(grid) % 2:
+                new.append(grid[-1])
+            grid = new
+        axis = 1 - axis
+    root = grid[0][0]
+
     if any(k != "own" for k in root.kinds):
         raise RuntimeError("padding slots survived the final merge")
-    if root.locs.shape[2] != layout.global_slots().num_slots:
+    g = layout.global_slots()
+    low, high = g.low_high()
+    if root.locs.shape[2] != g.num_slots:
         raise RuntimeError("root does not have the global slot count")
-    # slot order at the root is TL, TR, BL, BR own slots = layout.global_slots()
-    low, _ = layout.global_slots().low_high()
-    if not torch.equal(root.low[0].cpu(), low.cpu()):
-        raise RuntimeError("root slot order differs from layout.global_slots()")
-    return root.locs[0], root.fluxes[0], root.diagnostics
+    # map root slots to the global order; slots in the same cell are
+    # exchangeable, so matching by cell bounds suffices
+    pool = {}
+    rl, rh = root.low[0].cpu(), root.high[0].cpu()
+    for k in range(rl.shape[0]):
+        pool.setdefault((tuple(rl[k].tolist()), tuple(rh[k].tolist())), []).append(k)
+    order = []
+    for k in range(low.shape[0]):
+        key = (tuple(low[k].tolist()), tuple(high[k].tolist()))
+        if not pool.get(key):
+            raise RuntimeError(f"no root slot for global cell {key}")
+        order.append(pool[key].pop(0))
+    if any(pool.values()):
+        raise RuntimeError("unmatched root slots")
+    order = torch.tensor(order, device=root.locs.device)
+    return root.locs[0][:, order], root.fluxes[0][:, order], diags

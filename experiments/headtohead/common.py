@@ -12,8 +12,11 @@ from smcdet.tempered import PixelModel
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def load_config(overrides=()):
-    cfg = OmegaConf.load(os.path.join(HERE, "config.yaml"))
+def load_config(overrides=(), name=None):
+    """Load config.yaml, or the file named by `name` or the H2H_CONFIG
+    environment variable (e.g. config32.yaml), plus dotlist overrides."""
+    name = name or os.environ.get("H2H_CONFIG", "config.yaml")
+    cfg = OmegaConf.load(os.path.join(HERE, name))
     cfg = OmegaConf.merge(cfg, OmegaConf.from_dotlist(list(overrides)))
     for k in cfg.paths:
         cfg.paths[k] = os.path.normpath(os.path.join(HERE, cfg.paths[k]))

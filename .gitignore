@@ -28,3 +28,5 @@ manuscript/*.fls
 # head-to-head experiment outputs
 experiments/headtohead/results/
 experiments/headtohead/logs/
+experiments/headtohead/results32/
+experiments/**/data32/

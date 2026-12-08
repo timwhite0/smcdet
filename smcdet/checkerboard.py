@@ -645,3 +645,207 @@ def run_grouped_checkerboard(
     locs = torch.cat([history[t][0] for t in layout.tiles], dim=1)
     fluxes = torch.cat([history[t][1] for t in layout.tiles], dim=1)
     return locs, fluxes, diagnostics
+
+
+# lower corner of the cell that holds dummy (padding-to-batch) slots: far
+# outside every image, so beyond any PSF reach
+DUMMY_CELL = -1.0e4
+
+
+def _non_interacting(layout, tiles, windows, r):
+    """True if no tile's own sources (its block, dilated by the PSF reach r)
+    can light another tile's window."""
+    from smcdet.cells import _dilate
+
+    for a in tiles:
+        reach = _dilate(layout.block(a), r)
+        for b in tiles:
+            if a != b and any(reach.intersect(x).area > 0 for x in windows[b]):
+                return False
+    return True
+
+
+def run_checkerboard(
+    image,
+    layout,
+    pixel_model,
+    flux_kwargs,
+    num_groups,
+    particles_per_group,
+    w,
+    r,
+    w_processed=None,
+    tiles_per_batch=None,
+    **smc_kwargs,
+):
+    """Grouped conditional checkerboard SMC on an n x n grid of tiles.
+
+    Same target and window/padding rule as run_grouped_checkerboard, with the
+    tiles of one color sampled in parallel. Validity:
+      - Tiles of a color must not interact: no tile's own sources (within the
+        PSF reach r) light another's window. Checked; raises otherwise. Then,
+        given the earlier colors, they are conditionally independent under the
+        approximate target.
+      - Histories: for each color after the first, K global histories (joint
+        catalogs of all earlier tiles) are drawn once, and group k of every
+        tile of the color is conditioned on history k. Within group k, the M
+        particles of different tiles are paired after independent random
+        permutations, so every final particle has one consistent history.
+      - Fixed light: all processed tiles whose block lies within the full PSF
+        radius of a window are rendered at every flux.
+    The tiles of a color are batched into TemperedSMC runs of up to
+    tiles_per_batch tiles (default: all of them), padded to a common slot
+    count and window (see the batching comment below).
+
+    Returns:
+        locs [K*M, d_global, 2], fluxes [K*M, d_global] in the layout's global
+        slot order, and a list of per-run diagnostics
+    """
+    import time
+
+    from smcdet.cells import _dilate
+    from smcdet.prior import CellPrior
+    from smcdet.tempered import PixelTerm, TemperedSMC, crop
+
+    if w_processed is None:
+        w_processed = r
+    K, M = num_groups, particles_per_group
+    P = K * M
+    R = pixel_model.psf_radius
+    colors = sorted({checkerboard_color(*t) for t in layout.tiles})
+    history = {}  # tile -> (locs [P, d_own, 2], fluxes [P, d_own]), aligned
+    diagnostics = []
+
+    for c in colors:
+        tiles = [t for t in layout.tiles if checkerboard_color(*t) == c]
+        processed = list(history)
+        first = not processed
+        spec = {}
+        for t in tiles:
+            own = layout.own_slots(t)
+            window = layout.cond_window(t, processed, w, w_processed)
+            pads = layout.cond_pad_slots(t, processed, window, r)
+            win, mask = layout.window_mask(window)
+            spec[t] = dict(own=own, window=window, pads=pads, win=win, mask=mask)
+        if not _non_interacting(
+            layout, tiles, {t: spec[t]["window"] for t in tiles}, r
+        ):
+            raise ValueError(f"tiles of color {c} interact at w={w}, r={r}")
+
+        idx = None if first else torch.randperm(P)[:K]  # K global histories
+
+        # Batch the tiles of this color into runs of up to tiles_per_batch.
+        # Tiles differ in slot count and window shape, so each is padded to
+        # the batch's largest: extra "dummy" slots are placed in a cell far
+        # outside every window (their light there is exactly zero, so they
+        # are independent of the data and of the tile's own slots and leave
+        # its target unchanged), and the window is zero-filled to a common
+        # bounding box with the extra pixels masked out of the likelihood.
+        # Tempering is per batch element, so each tile keeps its own schedule.
+        step = tiles_per_batch or len(tiles)
+        new = {}
+        for b0 in range(0, len(tiles), step):
+            ts = tiles[b0 : b0 + step]
+            B1 = 1 if first else K  # batch size per tile
+            n = P if first else M
+            d_max = max(
+                spec[t]["own"].num_slots + spec[t]["pads"].num_slots for t in ts
+            )
+            h = max(spec[t]["win"].h1 - spec[t]["win"].h0 for t in ts)
+            ww = max(spec[t]["win"].w1 - spec[t]["win"].w0 for t in ts)
+            lows, highs, images, masks, origins, bases, d_owns = (
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+            )
+            for t in ts:
+                s = spec[t]
+                lo, hi = (s["own"] + s["pads"]).low_high()
+                extra = d_max - lo.shape[0]
+                lo = torch.cat([lo, torch.full((extra, 2), DUMMY_CELL)])
+                hi = torch.cat([hi, torch.full((extra, 2), DUMMY_CELL + 1.0)])
+                lows.append(lo[None].expand(B1, -1, -1))
+                highs.append(hi[None].expand(B1, -1, -1))
+                th = s["win"].h1 - s["win"].h0
+                tw = s["win"].w1 - s["win"].w0
+                img = torch.zeros(h, ww)
+                img[:th, :tw] = crop(image, s["win"])
+                msk = torch.zeros(h, ww, dtype=torch.bool)
+                msk[:th, :tw] = s["mask"]
+                images.append(img[None].expand(B1, h, ww))
+                masks.append(msk[None, None].expand(B1, 1, h, ww))
+                o = torch.tensor([[s["win"].h0, s["win"].w0]]).float()
+                origins.append(o.expand(B1, 2))
+                d_owns.append(s["own"].num_slots)
+                if not first:
+                    reach = [
+                        p
+                        for p in processed
+                        if _dilate(layout.block(p), R).intersect(s["win"]).area > 0
+                    ]
+                    cl = torch.cat([history[p][0][idx] for p in reach], dim=1)
+                    cf = torch.cat([history[p][1][idx] for p in reach], dim=1)
+                    bases.append(
+                        pixel_model.render(
+                            cl[:, None], cf[:, None], o.expand(K, 2), h, ww
+                        )
+                    )
+            prior = CellPrior(torch.cat(lows), torch.cat(highs), **flux_kwargs)
+            term = PixelTerm(
+                image=torch.cat(images),
+                origin=torch.cat(origins),
+                slot_mask=torch.ones(prior.num_slots, dtype=torch.bool),
+                a=0.0,
+                b=1.0,
+                base_rate=None if first else torch.cat(bases),
+                pixel_mask=torch.cat(masks),
+            )
+            start = time.perf_counter()
+            smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
+            locs, fluxes = smc.run()  # [len(ts) * B1, n, d_max]
+            diagnostics.append(
+                dict(
+                    stage=f"color{c}",
+                    color=c,
+                    tiles=list(ts),
+                    seconds=time.perf_counter() - start,
+                    num_iters=smc.num_iters,
+                    num_slots=[
+                        spec[t]["own"].num_slots + spec[t]["pads"].num_slots for t in ts
+                    ],
+                    num_pad_slots=[spec[t]["pads"].num_slots for t in ts],
+                    num_dummy_slots=[
+                        d_max - spec[t]["own"].num_slots - spec[t]["pads"].num_slots
+                        for t in ts
+                    ],
+                    num_window_pixels=[int(spec[t]["mask"].sum()) for t in ts],
+                    batch_window=(h, ww),
+                    cost=dict(smc.cost),
+                )
+            )
+            for q, t in enumerate(ts):
+                d_own = d_owns[q]
+                lt = locs[q * B1 : (q + 1) * B1, :, :d_own]  # [B1, n, d_own, 2]
+                ft = fluxes[q * B1 : (q + 1) * B1, :, :d_own]
+                # independent random permutation within each group
+                perm = torch.argsort(torch.rand(B1, n), dim=1)
+                lt = torch.gather(lt, 1, perm[..., None, None].expand_as(lt))
+                ft = torch.gather(ft, 1, perm[..., None].expand_as(ft))
+                new[t] = (lt.reshape(P, d_own, 2), ft.reshape(P, d_own))
+
+        if not first:
+            # group k's M particles share history k (row-major flatten)
+            for p in processed:
+                history[p] = (
+                    history[p][0][idx].repeat_interleave(M, dim=0),
+                    history[p][1][idx].repeat_interleave(M, dim=0),
+                )
+        history.update(new)
+
+    locs = torch.cat([history[t][0] for t in layout.tiles], dim=1)
+    fluxes = torch.cat([history[t][1] for t in layout.tiles], dim=1)
+    return locs, fluxes, diagnostics

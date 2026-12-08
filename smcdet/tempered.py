@@ -90,7 +90,8 @@ class PixelModel(object):
     def loglik(self, image, rate, mask=None):
         """image [B, h, w], rate [B, N, h, w] -> [B, N].
 
-        mask: optional [h, w] bool; only pixels where it is True are scored.
+        mask: optional bool, [h, w] or broadcastable to [B, N, h, w] (e.g.
+            [B, 1, h, w]); only pixels where it is True are scored.
         """
         var = self.noise_additive + self.noise_multiplicative * rate
         x = image.unsqueeze(1)
@@ -124,8 +125,8 @@ class PixelTerm:
         a, b: the term's coefficient is a + b * tau
         base_rate: optional [B, 1, h, w] fixed light (background included);
             defaults to the constant background
-        pixel_mask: optional [h, w] bool, the pixels scored by this term
-            (for non-rectangular windows); defaults to all pixels
+        pixel_mask: optional bool, [h, w] or [B, 1, h, w]: the pixels scored by
+            this term (for non-rectangular windows); defaults to all pixels
     """
 
     image: torch.Tensor
@@ -212,6 +213,7 @@ class TemperedSMC(object):
             raise ValueError("flux_proposal must be 'linear' or 'log'")
         self.flux_proposal = flux_proposal
         self.prior_proposal_prob = prior_proposal_prob
+        self.cost = dict(mh_proposals=0, dense_pixel_evals=0, patch_pixel_evals=0)
 
         for t in terms:
             if t.slot_mask.shape != (self.d,):
@@ -221,8 +223,18 @@ class TemperedSMC(object):
 
     # ----- likelihood caches -----
 
+    def _count(self, h, w, num_contributions):
+        """Cost counters: pixel evaluations of source contributions, as
+        computed (dense over the window) and as a local-rendering
+        implementation would compute them (PSF patch clipped to the window)."""
+        P = 2 * self.pm.psf_radius + 1
+        n = self.B * self.N * num_contributions
+        self.cost["dense_pixel_evals"] += n * h * w
+        self.cost["patch_pixel_evals"] += n * min(h, P) * min(w, P)
+
     def _term_rate(self, t, locs, fluxes):
         h, w = t.shape
+        self._count(h, w, int(t.slot_mask.sum()))
         if t.base_rate is None:
             rate = torch.full((self.B, locs.shape[1], h, w), self.pm.background)
         else:
@@ -353,6 +365,7 @@ class TemperedSMC(object):
                 new_lls.append(None)
                 continue
             h, w = t.shape
+            self._count(h, w, 2)
             old_c = self.pm.contribution(lj, fj, t.origin, h, w)
             new_c = self.pm.contribution(lp, fp, t.origin, h, w)
             r = rate - old_c + new_c
@@ -376,6 +389,7 @@ class TemperedSMC(object):
         for _ in range(self.num_sweeps):
             for j in range(self.d):
                 acc = acc + self._mh_step(j).float().mean(-1)
+        self.cost["mh_proposals"] += self.B * self.N * self.num_sweeps * self.d
         self.acceptance_rate = acc / (self.num_sweeps * self.d)
 
     # ----- main loop -----
@@ -392,6 +406,7 @@ class TemperedSMC(object):
         self.tau = torch.zeros(self.B)
         self.log_normalizing_constant = torch.zeros(self.B)
         self.tau_history = [self.tau.clone()]
+        self.cost = dict(mh_proposals=0, dense_pixel_evals=0, patch_pixel_evals=0)
         self.acceptance_history = []
 
         self._recompute()

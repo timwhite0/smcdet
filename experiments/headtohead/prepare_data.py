@@ -32,6 +32,13 @@ def select_regions(cfg, params):
     full = torch.load(cfg.paths.full_image)
     H, W = full.shape
     rd, m = cfg.layout.region_dim, cfg.regions.margin
+    bright = None
+    if "bright_star_margin" in cfg.regions:
+        from truth import full_catalog
+
+        locs, _, fluxes = full_catalog()
+        bright = locs[fluxes > params["flux_upper"]]  # beyond the flux prior
+        bm = cfg.regions.bright_star_margin
     cands = []
     for r in range(m, H - rd - m + 1, rd):
         for c in range(m, W - rd - m + 1, rd):
@@ -41,6 +48,15 @@ def select_regions(cfg, params):
             ctx = full[r - m : r + rd + m, c - m : c + rd + m]
             if ctx.max() > cfg.regions.max_pixel:
                 continue
+            if bright is not None:
+                near = (
+                    (bright[:, 0] > r - bm)
+                    & (bright[:, 0] < r + rd + bm)
+                    & (bright[:, 1] > c - bm)
+                    & (bright[:, 1] < c + rd + bm)
+                )
+                if near.any():
+                    continue
             cands.append((r, c, (reg - params["background"]).sum().item()))
     cands.sort(key=lambda x: x[2])
     n = cfg.regions.num_real

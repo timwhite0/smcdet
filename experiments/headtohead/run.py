@@ -41,7 +41,8 @@ from common import (  # noqa: E402
     smc_kwargs,
 )
 
-from smcdet.checkerboard import run_grouped_checkerboard  # noqa: E402
+from smcdet.cells import TileLayout  # noqa: E402
+from smcdet.checkerboard import run_checkerboard  # noqa: E402
 from smcdet.dcsmc import run_dcsmc  # noqa: E402
 from smcdet.tempered import run_reference  # noqa: E402
 
@@ -62,7 +63,7 @@ def load_image(cfg, spec):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("method", choices=METHODS)
+    ap.add_argument("method")  # R, R20, D, D0, or a checkerboard variant
     ap.add_argument("image")
     ap.add_argument("seed", type=int)
     ap.add_argument("--gpu", type=int, default=0)
@@ -106,6 +107,8 @@ def main():
                 num_iters=smc.num_iters,
                 log_normalizing_constant=smc.log_normalizing_constant.tolist(),
                 acceptance=[a.item() for a in smc.acceptance_history],
+                num_slots=smc.d,
+                cost=dict(smc.cost),
             )
         ]
     elif args.method in ("D", "D0"):
@@ -114,7 +117,20 @@ def main():
         )
     elif args.method in cfg.checkerboard.variants:
         v = cfg.checkerboard.variants[args.method]
-        locs, fluxes, diag = run_grouped_checkerboard(
+        # optional per-variant tile size (density kept via slots_per_core)
+        # and MH sweeps
+        if "tile_dim" in v:
+            lay = TileLayout(
+                region_dim=cfg.layout.region_dim,
+                tile_dim=v.tile_dim,
+                pad=cfg.layout.pad,
+                slots_per_core=v.slots_per_core,
+            )
+            if lay.density != make_layout(cfg).density:
+                raise ValueError("variant changes the prior's slot density")
+        if "num_sweeps" in v:
+            sk = {**sk, "num_sweeps": v.num_sweeps}
+        locs, fluxes, diag = run_checkerboard(
             image,
             lay,
             pm,
@@ -124,6 +140,7 @@ def main():
             w=v.w,
             r=v.r,
             w_processed=v.w_processed,
+            tiles_per_batch=v.get("tiles_per_batch"),  # default: whole color
             **sk,
         )
     else:
