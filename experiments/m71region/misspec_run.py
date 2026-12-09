@@ -1,0 +1,50 @@
+#!/usr/bin/env python
+"""Run the sampler on misspecification-study datasets (regions_data.py).
+
+    misspec_run.py NAME [NAME ...] --gpu G [--config C4_fw] [--seed 0]
+
+writes results/misspec_runs/NAME_CONFIG_sSEED.pt for each dataset.
+"""
+
+import argparse
+import os
+import sys
+
+import torch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+import regions_data as rd  # noqa: E402
+import study  # noqa: E402
+from common import load_params  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "results", "misspec_runs")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("names", nargs="+")
+    ap.add_argument("--config", default="C4_fw")
+    ap.add_argument("--gpu", type=int, required=True)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    torch.set_default_device(f"cuda:{args.gpu}")
+    dev = torch.get_default_device()
+    os.makedirs(OUT, exist_ok=True)
+    for name in args.names:
+        path = os.path.join(OUT, f"{name}_{args.config}_s{args.seed}.pt")
+        if os.path.exists(path):
+            continue
+        d = torch.load(os.path.join(rd.OUT, f"{name}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
+        params = dict(load_params(d["params"]), **d.get("params_override", {}))
+        out = study.run_one(study.CONFIGS[args.config], params, rd.for_runner(d), 0, args.seed, dev)  # fmt: skip
+        out["dataset"] = name
+        torch.save(out, path + ".tmp")
+        os.replace(path + ".tmp", path)
+        print(f"{name}: {out['seconds']:.0f} s, peak {out['peak_memory_gb']:.1f} GB, mean count {len(out['locs']) / out['num_catalogs']:.1f}", flush=True)  # fmt: skip
+
+
+if __name__ == "__main__":
+    main()

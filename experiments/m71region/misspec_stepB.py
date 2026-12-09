@@ -83,7 +83,7 @@ def setup():
     return S, T, tied, free, shift
 
 
-def heldout(S, T, tied, free, shift, core, w, sat_core, blocks):
+def heldout(S, T, tied, free, shift, core, w, sat_core, blocks, fit_sat=True):
     """Residuals of pixels that had no weight in the flux fit: both parities
     of the block set in turn. Returns dict of per-pixel arrays."""
     R, C = S["pix"].shape
@@ -91,7 +91,7 @@ def heldout(S, T, tied, free, shift, core, w, sat_core, blocks):
     par = (rr + cc) % 2 == 1
     out = dict(d=[], rate=[], star=[], row=[], col=[])
     for hold in (par, ~par):
-        kw = dict(sat_core=sat_core, hold=hold)
+        kw = dict(sat_core=sat_core, hold=hold, fit_sat=fit_sat)
         # positions: first-order shifts of the bright stars, applied as moves
         o = pf.fit_fluxes(
             S, T, core, w, S["pix"] & blocks, free, tied, shift=shift, **kw

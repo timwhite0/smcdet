@@ -45,13 +45,12 @@ def main():
     rep = {}
     B.log("empirical PSF on all pixels outside the target")
     core0 = pf.SplineCore.from_image(ph.KLPsfRenderer().kl.at(1000, 1800), 9)
-    core, w, locs = pf.fit_empirical(
-        S, T, core0, S["pix"], free, tied, shift, log=B.log
-    )
+    # saturated stars: wing fluxes held at the catalog's (checked below)
+    core, w, locs = pf.fit_empirical(S, T, core0, S["pix"], free, tied, shift, rounds=5, log=B.log, fit_sat=False)  # fmt: skip
 
     # noise: held-out residuals (pixel parities) over all blocks
     Tm = dict(T, locs=locs)
-    hv = B.heldout(S, Tm, tied, free, None, core, w, None, np.ones_like(S["pix"]))
+    hv = B.heldout(S, Tm, tied, free, None, core, w, None, np.ones_like(S["pix"]), fit_sat=False)  # fmt: skip
     noise = pf.fit_noise(hv["d"], hv["rate"], hv["star"], g, dv, "prop")
     z = hv["d"] / np.sqrt(pf.variance(hv["rate"], hv["star"], g, dv, 0.0, noise["c"]))
     rep["noise"] = dict(c=noise["c"], z_robust_sd=float(mad(z)), z_sd=float(z.std()), over3=float((np.abs(z) > 3).mean()), over5=float((np.abs(z) > 5).mean()))  # fmt: skip
@@ -59,10 +58,11 @@ def main():
 
     # final fit: fluxes for the conversion, background, per-block check
     nz = (0.0, noise["c"])
-    o = pf.fit_fluxes(S, Tm, core, w, S["pix"], free, tied, noise=nz)
-    ob = pf.fit_fluxes(
-        S, Tm, core, w, S["pix"], free, tied, noise=nz, bg_blocks=S["block"]
-    )
+    o = pf.fit_fluxes(S, Tm, core, w, S["pix"], free, tied, noise=nz, fit_sat=False)
+    ob = pf.fit_fluxes(S, Tm, core, w, S["pix"], free, tied, noise=nz, bg_blocks=S["block"], fit_sat=False)  # fmt: skip
+    of = pf.fit_fluxes(
+        S, Tm, core, w, S["pix"], free, tied, noise=nz
+    )  # saturated fluxes freed
     pr, pc = o["pix"]
     ub, inv = np.unique(S["block"][pr, pc], return_inverse=True)
     npx = np.bincount(inv)
@@ -73,6 +73,16 @@ def main():
     rep["background"] = dict(offset=float(o["block_bg"][0]), block_sd=float(np.sqrt(np.average((bgb - np.average(bgb, weights=npx[use])) ** 2, weights=npx[use]))),
                              block_range=[float(bgb.min()), float(bgb.max())], slope_on_star_light=float(slope[0]), blocks=int(use.sum()))  # fmt: skip
     B.log(f"background: {o['block_bg'][0]:+.2f} counts relative to the pipeline's sky; per 64-px block: sd {rep['background']['block_sd']:.2f}, range {bgb.min():+.1f}..{bgb.max():+.1f}, slope on star light {slope[0]:+.4f} ({use.sum()} blocks)")  # fmt: skip
+
+    # saturated stars: wing flux against the catalog's (their cores are masked)
+    si = np.nonzero(T["saturated"])[0]
+    sat = []
+    for q in si:
+        dq = np.hypot(pr + 0.5 - locs[q, 0], pc + 0.5 - locs[q, 1])
+        sat.append(dict(loc=T["locs"][q].tolist(), catalog=float(T["guess"][q]), fitted=float(of["flux"][q]), npix=int(((dq >= 10) & (dq < 30)).sum())))  # fmt: skip
+    ratio = np.array([e["fitted"] / e["catalog"] for e in sat if e["catalog"] > 0 and e["npix"] > 600])  # fmt: skip
+    rep["saturated"] = dict(stars=sat, n=int(len(ratio)), ratio_median=float(np.median(ratio)), ratio_quartiles=np.percentile(ratio, [25, 75]).tolist(), log_sd=float(np.std(np.log(ratio[ratio > 0]))))  # fmt: skip
+    B.log(f"saturated stars seen through >= 600 pixels at 10-30 px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
 
     # the conversion V -> r under this PSF (same selection as step 1)
     flux, cat_locs = o["flux"][:n], S["cat"]["locs"]
@@ -97,10 +107,11 @@ def main():
     res = dm - np.polyval(c, col)
     br = V[sel] < 19
     intrinsic = float(np.sqrt(max(mad(res[br]) ** 2 - np.median(semag[br] ** 2), 0.0)))
-    with open(os.path.join(HERE, "data", "colour_law.json")) as f:
+    with open(os.path.join(HERE, "data", "colour_law_step1.json")) as f:
         old = json.load(f)
     law = dict(intercept=float(c[1]), slope=float(c[0]), cap=1.7, intrinsic_sd=intrinsic, colour_range=[float(col.min()), float(col.max())],
                psf="empirical PSF, unit sum over the 33 x 33 pixels around the star", n=int(len(sel)),
+               step1_at_1=float(old["intercept"] + old["slope"]),
                intercept_se=float(bs[:, 1].std()), slope_se=float(bs[:, 0].std()), at_1=float(np.polyval(c, 1.0)), at_1_se=float(np.polyval(bs.T, 1.0).std()))  # fmt: skip
     rep["colour_law"] = law
     rep["colour_law_step1"] = old
@@ -122,7 +133,7 @@ def main():
         psf_table=table, psf_radius=RADIUS, core_coef=core.coef, wing_knots=pf.KNOTS, wing=w,
         gain=g, dark_variance=dv, noise_c=noise["c"], counts_per_nmgy=float(1 / np.median(F["calib"])),
         background_offset=float(o["block_bg"][0]), astrometry=json.load(open(os.path.join(OUT, "step1.json")))["astrometry"],
-        sat_default=pf.SAT_DEFAULT, colour_law=law,
+        sat_default=pf.SAT_DEFAULT, sat_log_sd=rep["saturated"]["log_sd"], colour_law=law,
     )  # fmt: skip
     with open(os.path.join(HERE, "data", "pixel_model.pkl"), "wb") as f:
         pickle.dump(model, f)

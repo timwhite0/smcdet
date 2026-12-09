@@ -141,7 +141,7 @@ def main():
     L["intrinsic_sd"] = float(np.sqrt(max(mad(res[br]) ** 2 - meas, 0.0)))
     L["bright_n"], L["bright_sd"], L["bright_meas_sd"] = int(br.sum()), float(mad(res[br])), float(np.sqrt(meas))  # fmt: skip
     print(f"stars with V < 19 (n = {br.sum()}): robust sd about the law {mad(res[br]):.4f} mag, median measurement sd {np.sqrt(meas):.4f}, so conversion scatter <= {L['intrinsic_sd']:.4f} mag")  # fmt: skip
-    with open(os.path.join(HERE, "data", "colour_law.json"), "w") as f:
+    with open(os.path.join(HERE, "data", "colour_law_step1.json"), "w") as f:
         json.dump(dict(intercept=L["intercept"], slope=L["slope"], cap=1.7, intrinsic_sd=L["intrinsic_sd"],
                        colour_range=L["colour_range"], psf="SDSS pipeline PSF, unit sum over its 51 x 51 image"), f, indent=1)  # fmt: skip
 
@@ -249,6 +249,9 @@ def main():
     Cn = report["completeness"]
     print(f"compact light with no catalog star (V < 24) within 3 px that is not a bright neighbour's residue (and > 40 px from saturated stars): {len(extra)} blobs, {Cn['n_brighter_than_22']} brighter than mag 22 (brightest: {[round(e['mag'], 1) for e in extra[:6]]}); bright catalog stars with no light: {Cn['bright_catalog_stars_without_light']} of {Cn['bright_catalog_stars_checked']}")  # fmt: skip
 
+    # bright catalog stars with no light at their position are dropped from the truth
+    with open(os.path.join(HERE, "data", "phantoms.json"), "w") as f:
+        json.dump([dict(loc=locs[k].tolist(), V=float(V[k])) for k in np.nonzero(sel2)[0][ratio < 0.3]], f, indent=1)  # fmt: skip
     # sources bright enough to matter are added to the star list of later steps
     with open(os.path.join(HERE, "data", "uncatalogued.json"), "w") as f:
         json.dump([e for e in extra if e["mag"] < 21], f, indent=1)

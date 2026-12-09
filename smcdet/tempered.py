@@ -139,13 +139,17 @@ class PixelModel(object):
         psf = psf * (mh[..., :, None] & mw[..., None, :])
         return (self.adu_per_nmgy * fluxes)[..., None, None] * psf
 
+    def variance(self, rate):
+        """Noise variance of a pixel with expected value `rate`."""
+        return self.noise_additive + self.noise_multiplicative * rate
+
     def loglik(self, image, rate, mask=None):
         """image [B, h, w], rate [B, N, h, w] -> [B, N].
 
         mask: optional bool, [h, w] or broadcastable to [B, N, h, w] (e.g.
             [B, 1, h, w]); only pixels where it is True are scored.
         """
-        var = self.noise_additive + self.noise_multiplicative * rate
+        var = self.variance(rate)
         x = image.unsqueeze(1)
         ll = -0.5 * ((x - rate) ** 2 / var + var.log() + math.log(2 * math.pi))
         if mask is not None:
@@ -162,8 +166,109 @@ class PixelModel(object):
         return rate
 
     def sample_image(self, rate):
-        sd = (self.noise_additive + self.noise_multiplicative * rate).sqrt()
-        return rate + sd * torch.randn_like(rate)
+        return rate + self.variance(rate).sqrt() * torch.randn_like(rate)
+
+
+def _bspline3(x):
+    ax = x.abs()
+    return torch.where(
+        ax < 1,
+        2 / 3 - ax**2 + ax**3 / 2,
+        torch.where(ax < 2, (2 - ax) ** 3 / 6, torch.zeros_like(ax)),
+    )
+
+
+class TabulatedPixelModel(PixelModel):
+    """A pixel model with a tabulated PSF and the instrument's noise.
+
+    The PSF is a cubic B-spline surface with knots on the pixel grid,
+
+        P(u) = sum_m table[m] B(u_r - m_r) B(u_c - m_c),
+
+    u = pixel centre - source position, and, as in PixelModel, it is
+    truncated to the (2R+1) x (2R+1) pixels around floor(loc). The noise
+    variance is
+
+        rate / gain + dark_variance + (noise_c * (rate - background))^2:
+
+    photon and read noise, plus a term proportional to the light above the
+    background that stands in for errors of the PSF.
+
+    Args:
+        psf_table: [n, n] spline coefficients, n odd and >= 2 * psf_radius + 5,
+            the coefficient of offset (0, 0) in the middle
+        adu_per_nmgy: counts per unit flux
+    """
+
+    def __init__(
+        self,
+        background,
+        adu_per_nmgy,
+        psf_table,
+        psf_radius,
+        gain,
+        dark_variance,
+        noise_c,
+    ):
+        self.background = background
+        self.adu_per_nmgy = adu_per_nmgy
+        self.psf_radius = psf_radius
+        self.gain = gain
+        self.dark_variance = dark_variance
+        self.noise_c = noise_c
+        table = torch.as_tensor(psf_table, dtype=torch.get_default_dtype())
+        c = (table.shape[0] - 1) // 2
+        R = psf_radius
+        if table.shape[0] != table.shape[1] or c < R + 2:
+            raise ValueError("psf_table must be square, at least 2 * psf_radius + 5")
+        # coefficients of offsets -R-2 .. R+2, and its five column-shifted
+        # views [5, P + 4, P] used by contribution_flat
+        self._table = table[c - R - 2 : c + R + 3, c - R - 2 : c + R + 3].contiguous()
+        P = 2 * R + 1
+        self._shifted = torch.stack([self._table[:, b : b + P] for b in range(5)])
+
+    def variance(self, rate):
+        star = (rate - self.background).clamp(min=0.0)
+        return (
+            rate.clamp(min=1.0) / self.gain
+            + self.dark_variance
+            + (self.noise_c * star) ** 2
+        )
+
+    def patches(self, locs):
+        """Unit-flux PSF on the (2R+1)^2 pixels around floor(loc): [S, P, P]."""
+        R = self.psf_radius
+        P = 2 * R + 1
+        t = 0.5 - (locs - locs.floor())  # [S, 2], in (-0.5, 0.5]
+        a = torch.arange(-2, 3, dtype=locs.dtype)
+        kr = _bspline3(t[:, 0:1] - a)  # [S, 5]
+        kc = _bspline3(t[:, 1:2] - a)
+        tmp = torch.einsum("sb,bij->sij", kc, self._shifted)  # [S, P + 4, P]
+        out = kr[:, 0, None, None] * tmp[:, 0:P]
+        for i in range(1, 5):
+            out = out + kr[:, i, None, None] * tmp[:, i : i + P]
+        return out
+
+    def contribution_flat(self, locs, fluxes, origin, h, w):
+        """Light (ADU) of S sources, each over its own pixel window.
+
+        locs [S, 2], fluxes [S], origin [S, 2] -> [S, h, w]
+        """
+        R = self.psf_radius
+        P = 2 * R + 1
+        patch = self.patches(locs) * (fluxes * self.adu_per_nmgy)[:, None, None]
+        fl = locs.floor()
+        # patch index of each window row and column
+        ih = (origin[:, 0:1] + torch.arange(h) - fl[:, 0:1] + R).long()  # [S, h]
+        iw = (origin[:, 1:2] + torch.arange(w) - fl[:, 1:2] + R).long()  # [S, w]
+        mh = (ih >= 0) & (ih < P)
+        mw = (iw >= 0) & (iw < P)
+        rows = patch.gather(1, ih.clamp(0, P - 1)[:, :, None].expand(-1, -1, P))
+        out = rows.gather(2, iw.clamp(0, P - 1)[:, None, :].expand(-1, h, -1))
+        return out * (mh[:, :, None] & mw[:, None, :]).to(out.dtype)
+
+    def contribution_reference(self, locs, fluxes, origin, h, w):
+        return self.contribution(locs, fluxes, origin, h, w)
 
 
 @dataclass
@@ -435,9 +540,8 @@ class TemperedSMC(object):
         """Fisher information of an isolated source, on a grid of fluxes.
 
         For a source of flux f at the center of a pixel, on the background,
-        with per-pixel noise variance v = noise_additive +
-        noise_multiplicative * rate (its dependence on the parameters is
-        ignored), the information about a location coordinate is
+        with the pixel model's noise variance v (its dependence on the
+        parameters is ignored), the information about a location coordinate is
         sum (d light / d x)^2 / v (averaged over the two coordinates) and
         about log f it is sum light^2 / v.
 
@@ -458,7 +562,7 @@ class TemperedSMC(object):
 
         eps = 0.01
         mid = light([0.0, 0.0])
-        var = pm.noise_additive + pm.noise_multiplicative * (pm.background + mid)
+        var = pm.variance(pm.background + mid)
         dh = (light([eps, 0.0]) - light([-eps, 0.0])) / (2 * eps)
         dw = (light([0.0, eps]) - light([0.0, -eps])) / (2 * eps)
         info_loc = 0.5 * ((dh**2 + dw**2) / var).sum((-1, -2))

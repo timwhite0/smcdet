@@ -82,8 +82,18 @@ def as_tensor(x):
 
 
 def make_pixel_model(params):
-    from smcdet.tempered import PixelModel
+    from smcdet.tempered import PixelModel, TabulatedPixelModel
 
+    if "psf_table" in params:  # the model of the misspecification study
+        return TabulatedPixelModel(
+            background=params["background"],
+            adu_per_nmgy=params["adu_per_nmgy"],
+            psf_table=params["psf_table"],
+            psf_radius=params["psf_radius"],
+            gain=params["gain"],
+            dark_variance=params["dark_variance"],
+            noise_c=params["noise_c"],
+        )
     return PixelModel(
         background=params["background"],
         adu_per_nmgy=params["adu_per_nmgy"],

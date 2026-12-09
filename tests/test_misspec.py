@@ -201,3 +201,49 @@ def test_truth_conversion_versions():
     assert np.allclose(b, 20 + 0.35 - 0.4 * np.array([0.46, 1.0, 1.7, 1.7]))
     with pytest.raises(ValueError):
         truth.r_mag(V, VI, "other", L)
+
+
+# ---- the sampler's tabulated pixel model (smcdet.tempered.TabulatedPixelModel)
+import torch  # noqa: E402
+
+from smcdet.tempered import TabulatedPixelModel  # noqa: E402
+
+
+def _tabulated(radius=16):
+    rng = np.random.default_rng(3)
+    img = sdss.KLPsf().at(1000, 1800)
+    table = pf.SplineCore.from_image(img, radius + 4).coef
+    table = table * (1 + 0.05 * rng.standard_normal(table.shape))  # no symmetry
+    pm = TabulatedPixelModel(100.0, 204.5, table, radius, GAIN, DARK, 0.025)
+    return pm, pf.SplineCore(table)
+
+
+def test_tabulated_psf_matches_the_spline():
+    pm, ref = _tabulated()
+    rng = np.random.default_rng(4)
+    locs = rng.uniform(20, 40, (7, 2))
+    locs[0] = [30.0, 25.0]  # on a pixel edge
+    flux = rng.uniform(1, 50, 7)
+    h, w = 37, 52
+    origin = np.array([[5, 3]] * 7) + rng.integers(-3, 4, (7, 2))
+    out = pm.contribution_flat(torch.tensor(locs, dtype=torch.float32), torch.tensor(flux, dtype=torch.float32), torch.tensor(origin, dtype=torch.float32), h, w).numpy()  # fmt: skip
+    R = pm.psf_radius
+    for k in range(7):
+        rows, cols = origin[k, 0] + np.arange(h), origin[k, 1] + np.arange(w)
+        val = ref.value((rows + 0.5 - locs[k, 0])[:, None], (cols + 0.5 - locs[k, 1])[None, :])  # fmt: skip
+        inside = (np.abs(rows - np.floor(locs[k, 0])) <= R)[:, None] & (np.abs(cols - np.floor(locs[k, 1])) <= R)[None, :]  # fmt: skip
+        want = 204.5 * flux[k] * val * inside
+        assert np.abs(out[k] - want).max() < 2e-5 * want.max()
+        assert (out[k][~inside] == 0).all()
+
+
+def test_tabulated_variance_and_loglik():
+    pm, _ = _tabulated(8)
+    rate = torch.tensor([[[[100.0, 600.0]]]])
+    v = pm.variance(rate)
+    want = [100 / GAIN + DARK, 600 / GAIN + DARK + (0.025 * 500) ** 2]
+    assert torch.allclose(v.flatten(), torch.tensor(want), rtol=1e-6)
+    image = torch.tensor([[[103.0, 580.0]]])
+    ll = pm.loglik(image, rate)
+    ref = sum(-0.5 * ((x - r) ** 2 / s + np.log(2 * np.pi * s)) for x, r, s in zip([103.0, 580.0], [100.0, 600.0], want))  # fmt: skip
+    assert abs(ll.item() - ref) < 1e-4

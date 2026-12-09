@@ -22,7 +22,10 @@ KNOTS = np.array([7, 9, 11, 13, 15, 18, 22, 27, 33, 40, 50, 65, 80, 100, 130.0])
 EXACT_FLUX = 20.0  # nanomaggies: brighter stars use exact distances in the wing
 MIN_COVER = 0.3  # fraction of a star's PSF on weighted pixels needed to fit its flux
 MIN_SAT_COVER = 0.003  # the same for saturated stars (cores are masked)
-SAT_DEFAULT = 0.4  # wing flux / catalog flux of saturated stars not fitted (median of the fitted ones)
+SAT_DEFAULT = (
+    1.0  # wing flux / catalog flux of saturated stars whose flux is not fitted: the
+)
+# wings are the same PSF, so the catalog flux (misspec_final.py checks this)
 
 
 # ------------------------------------------------------------------ PSF pieces
@@ -161,7 +164,7 @@ def variance(rate, star, gain, dark, s0=0.0, c=0.0):
 
 
 def fit_fluxes(S, T, core, w, pix, free, tied, shift=None, noise=(0.0, 0.05), rounds=3,
-               locs=None, flux0=None, sat_core=None, bg_blocks=None, hold=None):  # fmt: skip
+               locs=None, flux0=None, sat_core=None, bg_blocks=None, hold=None, fit_sat=True):  # fmt: skip
     """Fluxes (free stars, tied groups, saturated stars), optional first-order
     position shifts and the background, on the pixels `pix`, for a given PSF.
 
@@ -206,6 +209,8 @@ def fit_fluxes(S, T, core, w, pix, free, tied, shift=None, noise=(0.0, 0.05), ro
             Cs[:, q] += radial_columns(pr, pc, locs[[s]], np.array([cal])) @ w
     # saturated stars seen through too little light keep SAT_DEFAULT x catalog
     sat_ok = (Cs * (~held)[:, None]).sum(0) / cal > MIN_SAT_COVER
+    if not fit_sat:  # held at SAT_DEFAULT x their catalog fluxes
+        sat_ok[:] = False
     y_fixed = y_fixed + Cs[:, ~sat_ok] @ (SAT_DEFAULT * guess[si[~sat_ok]])
     Cs = sparse.csc_matrix(Cs[:, sat_ok])
     sj = si[sat_ok]
@@ -372,30 +377,40 @@ def fit_wing(
 
 
 def fit_empirical(
-    S, T, core0, pix, free, tied, shift, M=9, rounds=3, max_shift=0.3, log=print
-):
+    S, T, core0, pix, free, tied, shift, M=9, rounds=3, max_shift=0.3, log=print, fit_sat=True
+):  # fmt: skip
     """Spline core and wing by alternating least squares: fluxes and position
     shifts given the PSF, then the PSF given fluxes and positions.
 
     The common part of the shifts is left in the PSF (it is not identified
     separately from the PSF's centre); only star-to-star differences move the
-    positions. Returns (SplineCore, w, locs)."""
+    positions. With fit_sat the saturated stars' fluxes are fitted too; the
+    fit is then bilinear in them and the wing profile, and converges slowly.
+    Returns (SplineCore, w, locs)."""
     core = core0
     w = np.zeros(len(KNOTS) - 1)
     locs = T["locs"].copy()
     for it in range(rounds):
-        o = fit_fluxes(S, T, core, w, pix, free, tied, shift=shift, locs=locs)
+        o = fit_fluxes(S, T, core, w, pix, free, tied, shift=shift, locs=locs, fit_sat=fit_sat)  # fmt: skip
         sh = o["shift"]
         ok = np.isfinite(sh).all(1) & (np.abs(sh) < max_shift).all(1)
         if ok.any():
             locs = locs.copy()
             locs[ok] += sh[ok] - np.median(sh[ok], 0)
-            o = fit_fluxes(S, T, core, w, pix, free, tied, locs=locs, flux0=o["flux"])
+            o = fit_fluxes(S, T, core, w, pix, free, tied, locs=locs, flux0=o["flux"], fit_sat=fit_sat)  # fmt: skip
         coef, w, bg = fit_shape(S, T, o, locs, pix, M=M)
         tot = psf_patch(SplineCore(coef), w, 16).sum()
         core, w = SplineCore(coef / tot), w / tot
         d = (o["y"] - o["rate"]) / np.sqrt(o["var"])
-        log(f"   empirical round {it}: stars moved {int(ok.sum())}, median |shift| {np.median(np.abs(sh[ok])) if ok.any() else 0:.3f}; background {bg:+.2f}; PSF sum before normalising {tot:.4f}; peak {psf_patch(core, w, 4).max():.4f}; chi2/n before this update {np.mean(d**2):.2f}")  # fmt: skip
+        rr = np.arange(17.0, 170.0)
+        far = float((2 * np.pi * rr * wing_value(w, rr)).sum())
+        sat = T["saturated"] & (T["guess"] > 0) & (o["flux"] > 0)
+        ratio = (
+            float(np.median(o["flux"][sat] / T["guess"][sat]))
+            if sat.any()
+            else float("nan")
+        )
+        log(f"   empirical round {it}: stars moved {int(ok.sum())}, median |shift| {np.median(np.abs(sh[ok])) if ok.any() else 0:.3f}; background {bg:+.2f}; PSF sum before normalising {tot:.4f}; peak {psf_patch(core, w, 4).max():.4f}; light beyond 16 px {100 * far:.2f}%; saturated wing/catalog flux (median) {ratio:.2f}; chi2/n before this update {np.mean(d**2):.2f}")  # fmt: skip
     return core, w, locs
 
 
