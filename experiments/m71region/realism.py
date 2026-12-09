@@ -62,7 +62,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--num", type=int, default=20)
     ap.add_argument("--seed", type=int, default=300)
-    ap.add_argument("--params", default="params", help="params or params_broken")
+    ap.add_argument("--params", default="params_broken", help="params_broken or params")
     args = ap.parse_args()
     params = load_params(args.params)
     tag = "" if args.params == "params" else "_" + args.params.split("_", 1)[1]

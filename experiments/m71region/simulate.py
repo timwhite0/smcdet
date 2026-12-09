@@ -84,7 +84,7 @@ def main():
     ap.add_argument("--slots", type=int, default=22, help="slots per tile core")
     ap.add_argument("--num", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--params", default="params", help="params or params_broken")
+    ap.add_argument("--params", default="params_broken", help="params_broken or params")
     args = ap.parse_args()
 
     params = load_params(args.params)

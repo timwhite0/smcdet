@@ -58,9 +58,9 @@ def load_old_params():
         return pickle.load(f)
 
 
-def load_params(name="params"):
-    """Model parameters: "params" (single power-law flux prior) or
-    "params_broken" (two-segment power law), both from fit_prior.py."""
+def load_params(name="params_broken"):
+    """Model parameters: "params_broken" (two-segment power-law flux prior,
+    the default) or "params" (single power law), both from fit_prior.py."""
     with open(os.path.join(DATA, f"{name}.pkl"), "rb") as f:
         return pickle.load(f)
 

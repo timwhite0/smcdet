@@ -225,7 +225,7 @@ def main():
     ap.add_argument("--indices", help="A:B (images A..B-1)")
     ap.add_argument("--target", action="store_true", help="the real M71 target")
     ap.add_argument("--crop", type=int, nargs=4, metavar=("H0", "W0", "H", "W"))
-    ap.add_argument("--params", default="params", help="for --target")
+    ap.add_argument("--params", default="params_broken", help="for --target")
     ap.add_argument("--tiles-per-batch", type=int)
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
