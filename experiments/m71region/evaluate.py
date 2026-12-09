@@ -58,6 +58,7 @@ NEAR_EDGES = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 100.0]
 FAINT = 2.5  # nmgy (mag 21.5): "faint" sources for the profiles
 BRIGHT = 500.0  # nmgy (mag 15.75): "bright" true sources
 LEVELS = [0.5, 0.9]
+CONF_MAX = 8  # counts per 8x8 cell are clipped here in the confusion matrix
 
 
 def mags(fluxes):
@@ -191,6 +192,19 @@ def image_metrics(o, gen, num_match=50):
                 k = f"{q}{size}_{part}"
                 out[k + "_pit"] = u[sel]
                 out[k + "_bias"] = (draws.mean(0) - truth)[sel]
+    # --- confusion matrix of true vs posterior source counts per 8x8 cell
+    # (rows: truth, columns: draw, both clipped at CONF_MAX; each cell adds
+    # its distribution over draws, so every row sums to the number of cells)
+    draws, truth = unit_tables(o, 8)["count"]
+    conf = torch.zeros(CONF_MAX + 1, CONF_MAX + 1, dtype=torch.float64)
+    row = truth.clamp(max=CONF_MAX).long().expand_as(draws).reshape(-1)
+    col = draws.clamp(max=CONF_MAX).long().reshape(-1)
+    conf.view(-1).index_add_(
+        0,
+        row * (CONF_MAX + 1) + col,
+        torch.full((len(row),), 1.0 / P, dtype=torch.float64),
+    )
+    out["conf8"] = conf
     if not oracle:
         t = unit_tables(o, max(shape))  # the whole image as one unit
         assert t["count"][1].numel() == 1
@@ -307,6 +321,8 @@ def summarize(per_image, gen):
     S["recall"] = ratio(stack("match_tm"), stack("match_tt"), gen)
     p, r = S["precision"][0], S["recall"][0]
     S["f1"] = 2 * p * r / (p + r)
+    S["conf8"] = stack("conf8").sum(0)
+    S["match_sums"] = {k: stack("match_" + k).sum(0) for k in ("et", "em", "tt", "tm")}
     S["precision_all"] = ratio(stack("match_em").sum(1), stack("match_et").sum(1), gen)
     S["recall_all"] = ratio(stack("match_tm").sum(1), stack("match_tt").sum(1), gen)
     return S
@@ -502,6 +518,82 @@ def figure(config, S, path):
     plt.close(fig)
 
 
+def paper_figure(config, S, path):
+    """The manuscript's summaries: count confusion matrix, flux interval
+    coverage, matching metrics and counts by magnitude."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, accent, warm, third = "#33373d", "#2f6fb0", "#c8642a", "#4b9b6e"
+    fig, axes = plt.subplots(1, 4, figsize=(18, 4.4))
+    for ax in axes[1:]:
+        ax.tick_params(colors=ink, labelsize=8)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    ax = axes[0]
+    c = S["conf8"]
+    im = ax.imshow(c.numpy(), cmap="Blues", origin="lower")
+    n = c.shape[0]
+    for i in range(n):
+        for j in range(n):
+            v = c[i, j].item()
+            if v >= 0.5:
+                ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7,
+                        color="white" if v > 0.6 * c.max().item() else ink)  # fmt: skip
+    ticks = [str(k) for k in range(n - 1)] + [f"{n - 1}+"]
+    ax.set_xticks(range(n), ticks, fontsize=8)
+    ax.set_yticks(range(n), ticks, fontsize=8)
+    ax.set_xlabel("posterior source count", fontsize=9)
+    ax.set_ylabel("true source count", fontsize=9)
+    asym = (c - c.T).abs().sum().item() / (2 * c.sum().item())
+    ax.set_title(f"source counts per 8x8 region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=ink)  # fmt: skip
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+    ax = axes[1]
+    levels = torch.linspace(0.05, 0.95, 19)
+    for key, col, lab in (("flux16_all", accent, "total flux per 16x16 region"), ("count16_all", warm, "source count per 16x16 region")):  # fmt: skip
+        if key + "_pit" not in S:
+            continue
+        u = S[key + "_pit"]
+        cov = [(((u >= (1 - lv) / 2) & (u <= (1 + lv) / 2)).double().mean().item()) for lv in levels.tolist()]  # fmt: skip
+        ax.plot(levels.numpy(), cov, color=col, marker="o", ms=3.5, lw=1.5, label=lab)
+    ax.plot([0, 1], [0, 1], color=ink, lw=1, ls="--")
+    ax.set_xlabel("nominal coverage of central credible interval", fontsize=9)
+    ax.set_ylabel("empirical coverage", fontsize=9)
+    ax.set_title("interval coverage", fontsize=9, color=ink)
+    ax.legend(fontsize=8, frameon=False)
+
+    mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
+    ax = axes[2]
+    for name, col, mk in (("precision", accent, "o"), ("recall", warm, "s")):
+        e, se = S[name]
+        ax.errorbar(mid, e.numpy(), yerr=2 * se.numpy(), color=col, marker=mk, ms=4, lw=1.5, label=name)  # fmt: skip
+    ax.plot(mid, S["f1"].numpy(), color=third, marker="^", ms=4, lw=1.5, label="F1")
+    ax.set_ylim(0, 1.02)
+    ax.set_xlabel("magnitude", fontsize=9)
+    ax.set_title("matching (0.5 px, 0.5 mag) by magnitude", fontsize=9, color=ink)
+    ax.legend(fontsize=8, frameon=False)
+
+    ax = axes[3]
+    m = S["match_sums"]
+    width = 0.2
+    xs = torch.arange(len(mid)).double()
+    for k, (key, col, lab) in enumerate((("tt", ink, "true sources"), ("et", accent, "posterior sources"), ("tm", "#9aa0a8", "true, matched"), ("em", "#8db3d9", "posterior, matched"))):  # fmt: skip
+        ax.bar((xs + (k - 1.5) * width).numpy(), m[key].numpy(), width * 0.92, color=col, label=lab)  # fmt: skip
+    ax.set_xticks(xs.numpy(), [f"{a:g}-{b:g}" for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])], fontsize=8)  # fmt: skip
+    ax.set_xlabel("magnitude", fontsize=9)
+    ax.set_title("sources by magnitude (mean over posterior catalogs)", fontsize=9, color=ink)  # fmt: skip
+    ax.legend(fontsize=8, frameon=False)
+    fig.suptitle(
+        f"{config}: {S['num_images']} synthetic 64x64 images", fontsize=11, color=ink
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 def detection_map(o, path, num_catalogs=300):
     import matplotlib
 
@@ -564,8 +656,8 @@ def compare(configs, labels, path, title):
 
     ink, accent = "#33373d", "#2f6fb0"
     S = [
-        torch.load(os.path.join(HERE, "results", "study", c, "metrics.pt"))
-        for c in configs
+        torch.load(os.path.join(HERE, "results", "study", *c.split(":")))
+        for c in [c if ":" in c else c + ":metrics.pt" for c in configs]
     ]
     full = "count_image_bias" in S[0]
 
@@ -618,10 +710,13 @@ def main():
     ap.add_argument("--file")
     ap.add_argument("--indices")
     ap.add_argument("--maps", type=int, default=0)
+    ap.add_argument("--name", default="", help="suffix for output files")
     args = ap.parse_args()
     figs = os.path.join(HERE, "results", "figures")
     os.makedirs(figs, exist_ok=True)
     for config in args.configs:
+        if ":" in config:  # CONFIG:METRICS_FILE, for --compare only
+            continue
         runs = load_runs(config, args.file, args.indices)
         if not runs:
             print(f"{config}: no results")
@@ -629,10 +724,13 @@ def main():
         gen = torch.Generator().manual_seed(0)
         S = summarize([image_metrics(o, gen) for o in runs], gen)
         report(config, S)
-        torch.save(S, os.path.join(HERE, "results", "study", config, "metrics.pt"))
-        figure(config, S, os.path.join(figs, f"study_{config}.png"))
+        mname = f"metrics_{args.name}.pt" if args.name else "metrics.pt"
+        torch.save(S, os.path.join(HERE, "results", "study", config, mname))
+        name = config + (f"_{args.name}" if args.name else "")
+        figure(config, S, os.path.join(figs, f"study_{name}.png"))
+        paper_figure(config, S, os.path.join(figs, f"paper_{name}.png"))
         for o in runs[: args.maps]:
-            detection_map(o, os.path.join(figs, f"map_{config}_{o['index']}.png"))
+            detection_map(o, os.path.join(figs, f"map_{name}_{o['index']}.png"))
     if args.compare:
         compare(
             args.configs,
