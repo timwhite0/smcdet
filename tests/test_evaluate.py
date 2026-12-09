@@ -47,7 +47,7 @@ def _fake_run(P, draw_rate, oracle=False, index=0):
         true_fluxes=tf[0, 0][on],
         shape=(H, W),
         seconds=1.0,
-        config=dict(oracle=oracle, tile=8),
+        config=dict(oracle=oracle, tile=16, groups=P, per_group=1),
         index=index,
         diagnostics=[dict(num_iters=3, cap_hit=[0.0])],
         loglik=ll[:P],
@@ -104,12 +104,54 @@ def test_overcounting_draws_are_flagged():
     assert _z(S["mag"], 1.3).max() < 4
 
 
-def test_oracle_runs_skip_units_larger_than_a_tile_and_whole_image_ranks():
+def test_oracle_runs_skip_whole_image_ranks():
     torch.manual_seed(0)
     S = _summary(ON_RATE, num_images=3, oracle=True)
-    assert "count8_all_pitmean" in S
-    assert "count16_all_pitmean" not in S
+    assert "count8_all_pitmean" in S and "count16_all_pitmean" in S
     assert "count_image_pitmean" not in S and "loglik_image_pitmean" not in S
+
+
+def test_units_larger_than_a_tile_get_no_ranks():
+    torch.manual_seed(0)
+    gen = torch.Generator().manual_seed(0)
+    o = _fake_run(30, ON_RATE, oracle=True)
+    o["config"]["tile"] = 8
+    m = ev.image_metrics(o, gen, num_match=2)
+    assert "count8_all_pit" in m and "count16_all_pit" not in m
+
+
+def test_multiplicity_follows_tile_colors():
+    from smcdet.checkerboard import checkerboard_color
+
+    cfg = dict(oracle=False, tile=16, groups=5, per_group=7)
+    m16 = ev.multiplicity(cfg, (32, 48), 16)
+    colors = [checkerboard_color(i, j) for i in range(2) for j in range(3)]
+    assert m16.tolist() == [1.0 if c == 3 else 7.0 for c in colors]
+    assert sorted(set(colors)) == [0, 1, 2, 3]
+    m8 = ev.multiplicity(cfg, (32, 48), 8).view(4, 6)
+    assert torch.equal(
+        m8, m16.view(2, 3).repeat_interleave(2, 0).repeat_interleave(2, 1)
+    )
+    assert (ev.multiplicity(dict(cfg, oracle=True), (32, 48), 8) == 1).all()
+
+
+def test_pit_with_repeated_draws():
+    """K distinct exchangeable draws, each repeated M times: the rank is
+    uniform with the multiplicity, and too coarse without it."""
+    gen = torch.Generator().manual_seed(0)
+    K, M, U = 25, 100, 20000
+    x = torch.randn(K + 1, U, generator=gen, dtype=torch.float64)
+    draws, truth = x[:K].repeat_interleave(M, 0), x[K]
+    u = ev.pit(draws, truth, gen, M)
+    cover = ((u >= 0.05) & (u <= 0.95)).float().mean()
+    assert abs(cover - 0.9) < 0.01
+    assert abs(u.mean() - 0.5) < 0.01 and abs(u.var() - 1 / 12) < 0.003
+    naive = ev.pit(draws, truth, gen)
+    assert ((naive >= 0.05) & (naive <= 0.95)).float().mean() < 0.86
+    # discrete draws with ties
+    c = torch.randint(0, 3, (K + 1, U), generator=gen).double()
+    u = ev.pit(c[:K].repeat_interleave(M, 0), c[K], gen, torch.full((U,), float(M)))
+    assert abs(((u >= 0.05) & (u <= 0.95)).float().mean() - 0.9) < 0.01
 
 
 def test_unit_tables_and_boundary_distance():

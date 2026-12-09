@@ -17,6 +17,10 @@ checks below are instances of that, pooled over images and over regions
   rank (PIT)   u = P(draw < truth) + U * P(draw = truth), uniform on (0, 1)
                if calibrated. Reported as the coverage of central 50% and
                90% intervals and the mean (below 0.5: draws too large).
+               Only for units inside one tile, where the number of distinct
+               draws is known (see multiplicity); whole-image ranks treat
+               all catalogs as distinct, although they share K histories, so
+               for whole images the bias is the reliable summary.
   bias         posterior mean minus truth, per unit.
   matching     precision, recall and F1 by magnitude, matching a posterior
                source to a true source within 0.5 pixels and 0.5 mag (as in
@@ -64,12 +68,48 @@ def inside(locs, shape):
     return ((locs >= 0) & (locs < torch.tensor(shape))).all(-1)
 
 
-def pit(draws, truth, gen):
-    """Randomized rank of truth [U] among draws [P, U], in (0, 1)."""
-    less = (draws < truth).sum(0)
-    eq = (draws == truth).sum(0)
+def pit(draws, truth, gen, mult=1):
+    """Randomized rank of truth [U] among draws [P, U], in (0, 1).
+
+    mult (a number or [U]): the draws of a unit are P / mult distinct draws,
+    each repeated mult times (see multiplicity). With n distinct exchangeable
+    draws, (#less + U * (#equal + 1)) / (n + 1) is exactly uniform; counting
+    repeats as separate draws would make the rank a multiple of 1 / n and
+    understate the coverage of central intervals.
+    """
+    less = (draws < truth).sum(0) / mult
+    eq = (draws == truth).sum(0) / mult
     u = torch.rand(truth.shape, generator=gen, dtype=torch.float64)
-    return (less + u * (eq + 1)) / (draws.shape[0] + 1)
+    return (less + u * (eq + 1)) / (draws.shape[0] / mult + 1)
+
+
+def multiplicity(cfg, shape, size):
+    """How many times each distinct draw of a unit is repeated, [U].
+
+    In a full checkerboard run, a tile of the last color has K * M distinct
+    draws; a tile of an earlier color has K (the histories kept when later
+    colors were sampled), each repeated M times. Oracle runs have no repeats.
+    Units must lie inside one tile.
+    """
+    from smcdet.checkerboard import checkerboard_color
+
+    H, W = shape
+    nh, nw = H // size, W // size
+    out = torch.ones(nh * nw)
+    if cfg["oracle"]:
+        return out
+    tile = cfg["tile"]
+    assert size <= tile and tile % size == 0
+    colors = [
+        checkerboard_color(i * size // tile, j * size // tile)
+        for i in range(nh)
+        for j in range(nw)
+    ]
+    last = max(
+        checkerboard_color(i, j) for i in range(H // tile) for j in range(W // tile)
+    )
+    out[torch.tensor(colors) != last] = cfg["per_group"]
+    return out
 
 
 def unit_tables(o, size):
@@ -140,12 +180,13 @@ def image_metrics(o, gen, num_match=50):
     out["cap_hit"] = max(caps) if caps else 0.0
 
     # --- ranks and bias per unit
-    sizes = [s for s in (8, 16) if not oracle or s <= tile]
+    sizes = [s for s in (8, 16) if s <= tile]  # units inside one tile
     for size in sizes:
         t = unit_tables(o, size)
+        mult = multiplicity(cfg, shape, size)
         for q in ("count", "flux"):
             draws, truth = t[q]
-            u = pit(draws, truth, gen)
+            u = pit(draws, truth, gen, mult)
             for part, sel in (("all", slice(None)), ("interior", ~t["edge"])):
                 k = f"{q}{size}_{part}"
                 out[k + "_pit"] = u[sel]
