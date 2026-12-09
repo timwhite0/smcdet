@@ -118,11 +118,12 @@ def unit_tables(o, size):
     units touch the image border."""
     H, W = o["shape"]
     P = o["num_catalogs"]
-    nh, nw = H // size, W // size
+    sh, sw = (size, size) if isinstance(size, int) else size
+    nh, nw = H // sh, W // sw
     U = nh * nw
 
     def index(locs):
-        return (locs[:, 0] // size).long() * nw + (locs[:, 1] // size).long()
+        return (locs[:, 0] // sh).long() * nw + (locs[:, 1] // sw).long()
 
     m = inside(o["locs"], o["shape"])
     key = o["cat"][m].long() * U + index(o["locs"][m])
@@ -233,7 +234,7 @@ def image_metrics(o, gen, num_match=50):
     )
     out["conf8"] = conf
     if not oracle:
-        t = unit_tables(o, max(shape))  # the whole image as one unit
+        t = unit_tables(o, tuple(shape))  # the whole image as one unit
         assert t["count"][1].numel() == 1
         for q in ("count", "flux"):
             draws, truth = t[q]
