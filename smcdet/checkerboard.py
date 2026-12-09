@@ -681,6 +681,147 @@ def _non_interacting(layout, tiles, windows, r):
     return True
 
 
+def _run_tile_batch(
+    ts,
+    spec,
+    B1,
+    n,
+    image,
+    valid,
+    fixed_light,
+    pixel_model,
+    flux_kwargs,
+    cond_light,
+    smc_kwargs,
+):
+    """One TemperedSMC run over a batch of tiles, B1 batch elements per tile.
+
+    Tiles differ in slot count and window shape, so each is padded to the
+    batch's largest: extra "dummy" slots are placed in a cell far outside
+    every window (their light there is exactly zero, so they are independent
+    of the data and of the tile's own slots and leave its target unchanged),
+    and the window is zero-filled to a common bounding box with the extra
+    pixels masked out of the likelihood. Tempering is per batch element, so
+    each tile keeps its own schedule.
+
+    Args:
+        ts: the tiles of the batch
+        spec: tile -> dict(own, pads, win, mask) (slots, bounding Rect of the
+            window and its pixel mask)
+        B1, n: batch elements per tile and particles per batch element
+        cond_light: None, or a function (tile, origin [1, 2], h, w) ->
+            [B1, 1, h, w] light (ADU above background) of the sources the
+            tile is conditioned on, for each batch element
+
+    Returns:
+        locs [len(ts) * B1, n, d_max, 2], fluxes [len(ts) * B1, n, d_max]
+        (tile q's batch elements are rows q * B1 to (q + 1) * B1; its own
+        slots come first), the number of own slots of each tile, and a dict
+        of diagnostics
+    """
+    import time
+
+    from smcdet.prior import CellPrior
+    from smcdet.tempered import PixelTerm, TemperedSMC, _sync, crop
+
+    setup_start = time.perf_counter()
+    d_max = max(spec[t]["own"].num_slots + spec[t]["pads"].num_slots for t in ts)
+    h = max(spec[t]["win"].h1 - spec[t]["win"].h0 for t in ts)
+    ww = max(spec[t]["win"].w1 - spec[t]["win"].w0 for t in ts)
+    lows, highs, images, masks, origins, bases, d_owns, ons = (
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+    )
+    need_base = cond_light is not None or fixed_light is not None
+    for t in ts:
+        s = spec[t]
+        lo, hi = (s["own"] + s["pads"]).low_high()
+        extra = d_max - lo.shape[0]
+        lo = torch.cat([lo, torch.full((extra, 2), DUMMY_CELL)])
+        hi = torch.cat([hi, torch.full((extra, 2), DUMMY_CELL + 1.0)])
+        on = (s["own"] + s["pads"]).on_prob()
+        if on is not None:
+            # dummy slots are never on
+            ons.append(torch.cat([on, torch.zeros(extra)])[None].expand(B1, -1))
+        lows.append(lo[None].expand(B1, -1, -1))
+        highs.append(hi[None].expand(B1, -1, -1))
+        th = s["win"].h1 - s["win"].h0
+        tw = s["win"].w1 - s["win"].w0
+        img = torch.zeros(h, ww)
+        img[:th, :tw] = crop(image, s["win"])
+        msk = torch.zeros(h, ww, dtype=torch.bool)
+        msk[:th, :tw] = s["mask"]
+        if valid is not None:
+            msk[:th, :tw] &= crop(valid, s["win"])
+        images.append(img[None].expand(B1, h, ww))
+        masks.append(msk[None, None].expand(B1, 1, h, ww))
+        o = torch.tensor([[s["win"].h0, s["win"].w0]]).float()
+        origins.append(o.expand(B1, 2))
+        d_owns.append(s["own"].num_slots)
+        if need_base:
+            # fixed light: background, known sources, conditioned-on sources
+            base = torch.full((B1, 1, h, ww), float(pixel_model.background))
+            if fixed_light is not None:
+                fl = torch.zeros(h, ww)
+                fl[:th, :tw] = crop(fixed_light, s["win"])
+                base = base + fl
+            if cond_light is not None:
+                base = base + cond_light(t, o, h, ww)
+            bases.append(base)
+    prior = CellPrior(
+        torch.cat(lows),
+        torch.cat(highs),
+        **flux_kwargs,
+        on_prob=torch.cat(ons) if ons else None,
+    )
+    term = PixelTerm(
+        image=torch.cat(images),
+        origin=torch.cat(origins),
+        slot_mask=torch.ones(prior.num_slots, dtype=torch.bool),
+        a=0.0,
+        b=1.0,
+        base_rate=torch.cat(bases) if need_base else None,
+        pixel_mask=torch.cat(masks),
+    )
+    _sync()
+    start = time.perf_counter()
+    setup_seconds = start - setup_start  # windows, priors, fixed light
+    smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
+    locs, fluxes = smc.run()  # [len(ts) * B1, n, d_max]
+    _sync()
+    diag = dict(
+        tiles=list(ts),
+        seconds=time.perf_counter() - start,
+        num_iters=smc.num_iters,
+        num_slots=[spec[t]["own"].num_slots + spec[t]["pads"].num_slots for t in ts],
+        num_pad_slots=[spec[t]["pads"].num_slots for t in ts],
+        num_dummy_slots=[
+            d_max - spec[t]["own"].num_slots - spec[t]["pads"].num_slots for t in ts
+        ],
+        num_window_pixels=[int(spec[t]["mask"].sum()) for t in ts],
+        batch_window=(h, ww),
+        cost=dict(smc.cost),
+        setup_seconds=setup_seconds,
+        num_particles=n,
+        batch_size=len(ts) * B1,
+        timers=dict(getattr(smc, "timers", {})),
+        stats=list(getattr(smc, "stats_history", [])),
+        cap_hit=[
+            _cap_hit(spec[t]["own"], fluxes[q * B1 : (q + 1) * B1, :, : d_owns[q]])
+            for q, t in enumerate(ts)
+        ]
+        if ons
+        else None,
+    )
+    return locs, fluxes, d_owns, diag
+
+
 def run_checkerboard(
     image,
     layout,
@@ -730,11 +871,7 @@ def run_checkerboard(
         locs [K*M, d_global, 2], fluxes [K*M, d_global] in the layout's global
         slot order, and a list of per-run diagnostics
     """
-    import time
-
     from smcdet.cells import _dilate
-    from smcdet.prior import CellPrior
-    from smcdet.tempered import PixelTerm, TemperedSMC, _sync, crop
 
     if w_processed is None:
         w_processed = r
@@ -763,139 +900,44 @@ def run_checkerboard(
 
         idx = None if first else torch.randperm(P)[:K]  # K global histories
 
-        # Batch the tiles of this color into runs of up to tiles_per_batch.
-        # Tiles differ in slot count and window shape, so each is padded to
-        # the batch's largest: extra "dummy" slots are placed in a cell far
-        # outside every window (their light there is exactly zero, so they
-        # are independent of the data and of the tile's own slots and leave
-        # its target unchanged), and the window is zero-filled to a common
-        # bounding box with the extra pixels masked out of the likelihood.
-        # Tempering is per batch element, so each tile keeps its own schedule.
+        # Batch the tiles of this color into runs of up to tiles_per_batch
+        # (see _run_tile_batch).
         step = tiles_per_batch or len(tiles)
         new = {}
+        B1 = 1 if first else K  # batch size per tile
+        n = P if first else M
+
+        def cond_light(t, o, h, ww):
+            # light of the processed tiles within the PSF radius, per history
+            s = spec[t]
+            reach = [
+                p
+                for p in processed
+                if _dilate(layout.block(p), R).intersect(s["win"]).area > 0
+            ]
+            cl = torch.cat([history[p][0][idx] for p in reach], dim=1)
+            cf = torch.cat([history[p][1][idx] for p in reach], dim=1)
+            return (
+                pixel_model.render(cl[:, None], cf[:, None], o.expand(K, 2), h, ww)
+                - pixel_model.background
+            )
+
         for b0 in range(0, len(tiles), step):
-            setup_start = time.perf_counter()
             ts = tiles[b0 : b0 + step]
-            B1 = 1 if first else K  # batch size per tile
-            n = P if first else M
-            d_max = max(
-                spec[t]["own"].num_slots + spec[t]["pads"].num_slots for t in ts
+            locs, fluxes, d_owns, diag = _run_tile_batch(
+                ts,
+                spec,
+                B1,
+                n,
+                image,
+                valid,
+                fixed_light,
+                pixel_model,
+                flux_kwargs,
+                None if first else cond_light,
+                smc_kwargs,
             )
-            h = max(spec[t]["win"].h1 - spec[t]["win"].h0 for t in ts)
-            ww = max(spec[t]["win"].w1 - spec[t]["win"].w0 for t in ts)
-            lows, highs, images, masks, origins, bases, d_owns, ons = (
-                [],
-                [],
-                [],
-                [],
-                [],
-                [],
-                [],
-                [],
-            )
-            need_base = not first or fixed_light is not None
-            for t in ts:
-                s = spec[t]
-                lo, hi = (s["own"] + s["pads"]).low_high()
-                extra = d_max - lo.shape[0]
-                lo = torch.cat([lo, torch.full((extra, 2), DUMMY_CELL)])
-                hi = torch.cat([hi, torch.full((extra, 2), DUMMY_CELL + 1.0)])
-                on = (s["own"] + s["pads"]).on_prob()
-                if on is not None:
-                    # dummy slots are never on
-                    ons.append(torch.cat([on, torch.zeros(extra)])[None].expand(B1, -1))
-                lows.append(lo[None].expand(B1, -1, -1))
-                highs.append(hi[None].expand(B1, -1, -1))
-                th = s["win"].h1 - s["win"].h0
-                tw = s["win"].w1 - s["win"].w0
-                img = torch.zeros(h, ww)
-                img[:th, :tw] = crop(image, s["win"])
-                msk = torch.zeros(h, ww, dtype=torch.bool)
-                msk[:th, :tw] = s["mask"]
-                if valid is not None:
-                    msk[:th, :tw] &= crop(valid, s["win"])
-                images.append(img[None].expand(B1, h, ww))
-                masks.append(msk[None, None].expand(B1, 1, h, ww))
-                o = torch.tensor([[s["win"].h0, s["win"].w0]]).float()
-                origins.append(o.expand(B1, 2))
-                d_owns.append(s["own"].num_slots)
-                if need_base:
-                    # fixed light: background, known sources, processed tiles
-                    base = torch.full((B1, 1, h, ww), float(pixel_model.background))
-                    if fixed_light is not None:
-                        fl = torch.zeros(h, ww)
-                        fl[:th, :tw] = crop(fixed_light, s["win"])
-                        base = base + fl
-                    if not first:
-                        reach = [
-                            p
-                            for p in processed
-                            if _dilate(layout.block(p), R).intersect(s["win"]).area > 0
-                        ]
-                        cl = torch.cat([history[p][0][idx] for p in reach], dim=1)
-                        cf = torch.cat([history[p][1][idx] for p in reach], dim=1)
-                        base = base + (
-                            pixel_model.render(
-                                cl[:, None], cf[:, None], o.expand(K, 2), h, ww
-                            )
-                            - pixel_model.background
-                        )
-                    bases.append(base)
-            prior = CellPrior(
-                torch.cat(lows),
-                torch.cat(highs),
-                **flux_kwargs,
-                on_prob=torch.cat(ons) if ons else None,
-            )
-            term = PixelTerm(
-                image=torch.cat(images),
-                origin=torch.cat(origins),
-                slot_mask=torch.ones(prior.num_slots, dtype=torch.bool),
-                a=0.0,
-                b=1.0,
-                base_rate=torch.cat(bases) if need_base else None,
-                pixel_mask=torch.cat(masks),
-            )
-            _sync()
-            start = time.perf_counter()
-            setup_seconds = start - setup_start  # windows, priors, fixed light
-            smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
-            locs, fluxes = smc.run()  # [len(ts) * B1, n, d_max]
-            _sync()
-            diagnostics.append(
-                dict(
-                    stage=f"color{c}",
-                    color=c,
-                    tiles=list(ts),
-                    seconds=time.perf_counter() - start,
-                    num_iters=smc.num_iters,
-                    num_slots=[
-                        spec[t]["own"].num_slots + spec[t]["pads"].num_slots for t in ts
-                    ],
-                    num_pad_slots=[spec[t]["pads"].num_slots for t in ts],
-                    num_dummy_slots=[
-                        d_max - spec[t]["own"].num_slots - spec[t]["pads"].num_slots
-                        for t in ts
-                    ],
-                    num_window_pixels=[int(spec[t]["mask"].sum()) for t in ts],
-                    batch_window=(h, ww),
-                    cost=dict(smc.cost),
-                    setup_seconds=setup_seconds,
-                    num_particles=n,
-                    batch_size=len(ts) * B1,
-                    timers=dict(getattr(smc, "timers", {})),
-                    stats=list(getattr(smc, "stats_history", [])),
-                    cap_hit=[
-                        _cap_hit(
-                            spec[t]["own"],
-                            fluxes[q * B1 : (q + 1) * B1, :, : d_owns[q]],
-                        )
-                        for q, t in enumerate(ts)
-                    ]
-                    if ons
-                    else None,
-                )
-            )
+            diagnostics.append(dict(stage=f"color{c}", color=c, **diag))
             for q, t in enumerate(ts):
                 d_own = d_owns[q]
                 lt = locs[q * B1 : (q + 1) * B1, :, :d_own]  # [B1, n, d_own, 2]
@@ -917,4 +959,108 @@ def run_checkerboard(
 
     locs = torch.cat([history[t][0] for t in layout.tiles], dim=1)
     fluxes = torch.cat([history[t][1] for t in layout.tiles], dim=1)
+    return locs, fluxes, diagnostics
+
+
+def run_oracle_tiles(
+    image,
+    layout,
+    pixel_model,
+    flux_kwargs,
+    true_locs,
+    true_fluxes,
+    num_groups,
+    particles_per_group,
+    w,
+    w_processed,
+    tiles_per_batch=None,
+    valid=None,
+    fixed_light=None,
+    **smc_kwargs,
+):
+    """Sample every tile given the TRUE sources of all other tiles.
+
+    A diagnostic of the within-tile sampler that is free of tiling error. For
+    each tile, the sources of every other block are fixed at the truth (as if
+    all other tiles were processed and their history were the true catalog),
+    so there is no padding, and the target is the tile's exact conditional
+    given the others and the pixels of its window. If the image was simulated
+    from the layout's model, the tile's true sources are a draw from that
+    conditional, so its samples must be calibrated against the truth. The
+    window is the one cond_window gives when all other tiles are processed:
+    core + w, plus core + w_processed inside the other blocks.
+
+    Each tile is sampled by num_groups independent TemperedSMC runs of
+    particles_per_group particles, like the later colors of run_checkerboard.
+
+    Args:
+        true_locs [n, 2], true_fluxes [n]: the true sources (flux > 0), in any
+            order; a source belongs to the tile whose block contains it
+
+    Returns:
+        locs [K*M, d_global, 2], fluxes [K*M, d_global] in the layout's global
+        slot order, and a list of per-run diagnostics. Tiles are sampled
+        independently of each other, so only functions of a single tile's
+        sources are draws from a posterior; the rows are not joint catalogs.
+    """
+    K, M = num_groups, particles_per_group
+    keep = true_fluxes > 0
+    true_locs, true_fluxes = true_locs[keep], true_fluxes[keep]
+
+    def in_block(t):
+        b = layout.block(t)
+        return (
+            (true_locs[:, 0] >= b.h0)
+            & (true_locs[:, 0] < b.h1)
+            & (true_locs[:, 1] >= b.w0)
+            & (true_locs[:, 1] < b.w1)
+        )
+
+    spec = {}
+    for t in layout.tiles:
+        others = [u for u in layout.tiles if u != t]
+        window = layout.cond_window(t, others, w, w_processed)
+        pads = layout.cond_pad_slots(t, others, window, 0)  # empty
+        assert pads.num_slots == 0
+        win, mask = layout.window_mask(window)
+        spec[t] = dict(
+            own=layout.own_slots(t), window=window, pads=pads, win=win, mask=mask
+        )
+
+    def cond_light(t, o, h, ww):
+        other = ~in_block(t)
+        light = (
+            pixel_model.render(
+                true_locs[other][None, None], true_fluxes[other][None, None], o, h, ww
+            )
+            - pixel_model.background
+        )  # [1, 1, h, ww]
+        return light.expand(K, 1, h, ww)
+
+    step = tiles_per_batch or len(layout.tiles)
+    out, diagnostics = {}, []
+    for b0 in range(0, len(layout.tiles), step):
+        ts = layout.tiles[b0 : b0 + step]
+        locs, fluxes, d_owns, diag = _run_tile_batch(
+            ts,
+            spec,
+            K,
+            M,
+            image,
+            valid,
+            fixed_light,
+            pixel_model,
+            flux_kwargs,
+            cond_light,
+            smc_kwargs,
+        )
+        diagnostics.append(dict(stage="oracle", color=None, **diag))
+        for q, t in enumerate(ts):
+            d_own = d_owns[q]
+            out[t] = (
+                locs[q * K : (q + 1) * K, :, :d_own].reshape(K * M, d_own, 2),
+                fluxes[q * K : (q + 1) * K, :, :d_own].reshape(K * M, d_own),
+            )
+    locs = torch.cat([out[t][0] for t in layout.tiles], dim=1)
+    fluxes = torch.cat([out[t][1] for t in layout.tiles], dim=1)
     return locs, fluxes, diagnostics

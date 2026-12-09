@@ -1,0 +1,536 @@
+#!/usr/bin/env python
+"""Calibration and accuracy of a sampler configuration over many images.
+
+Usage:
+    evaluate.py CONFIG [CONFIG ...] [--file F] [--indices A:B] [--maps N]
+
+Reads results/study/CONFIG/*.pt (see study.py), prints a table for each
+configuration, and writes results/study/CONFIG/metrics.pt and
+results/figures/study_CONFIG.png (plus detection maps of the first N images).
+
+The images are simulated from the model the sampler assumes, so given an
+image the true catalog and an exact posterior draw are exchangeable: every
+summary of the truth is distributed like the same summary of a draw. All
+checks below are instances of that, pooled over images and over regions
+("units": the 8x8 and 16x16 squares of the image grid).
+
+  rank (PIT)   u = P(draw < truth) + U * P(draw = truth), uniform on (0, 1)
+               if calibrated. Reported as the coverage of central 50% and
+               90% intervals and the mean (below 0.5: draws too large).
+  bias         posterior mean minus truth, per unit.
+  matching     precision, recall and F1 by magnitude, matching a posterior
+               source to a true source within 0.5 pixels and 0.5 mag (as in
+               the manuscript). If calibrated, precision = recall in
+               expectation.
+  profiles     number of posterior sources (mean over catalogs) relative to
+               true sources, by distance to the nearest tile boundary and,
+               for faint sources, by distance to the nearest bright true
+               source. 1 if calibrated.
+  loglik       rank of the truth's full-image log-likelihood (full runs).
+
+Standard errors resample whole images (units of one image are dependent).
+
+Oracle runs (study.py) sample each tile given the truth elsewhere, so their
+rows are not joint catalogs: only units inside one tile get ranks, and
+whole-image ranks are skipped. Means of sums (bias, profiles, matching) are
+still valid, since they are sums of per-tile expectations.
+"""
+
+import argparse
+import glob
+import math
+import os
+import sys
+
+import torch
+from scipy.optimize import linear_sum_assignment
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+MAG_EDGES = [14.0, 17.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0]
+BOUNDARY_EDGES = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+NEAR_EDGES = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 100.0]
+FAINT = 2.5  # nmgy (mag 21.5): "faint" sources for the profiles
+BRIGHT = 500.0  # nmgy (mag 15.75): "bright" true sources
+LEVELS = [0.5, 0.9]
+
+
+def mags(fluxes):
+    return 22.5 - 2.5 * torch.log10(fluxes)
+
+
+def inside(locs, shape):
+    return ((locs >= 0) & (locs < torch.tensor(shape))).all(-1)
+
+
+def pit(draws, truth, gen):
+    """Randomized rank of truth [U] among draws [P, U], in (0, 1)."""
+    less = (draws < truth).sum(0)
+    eq = (draws == truth).sum(0)
+    u = torch.rand(truth.shape, generator=gen, dtype=torch.float64)
+    return (less + u * (eq + 1)) / (draws.shape[0] + 1)
+
+
+def unit_tables(o, size):
+    """Count and total flux per unit: draws [P, U] and truth [U], and which
+    units touch the image border."""
+    H, W = o["shape"]
+    P = o["num_catalogs"]
+    nh, nw = H // size, W // size
+    U = nh * nw
+
+    def index(locs):
+        return (locs[:, 0] // size).long() * nw + (locs[:, 1] // size).long()
+
+    m = inside(o["locs"], o["shape"])
+    key = o["cat"][m].long() * U + index(o["locs"][m])
+    count = torch.bincount(key, minlength=P * U).view(P, U).double()
+    flux = torch.zeros(P * U, dtype=torch.float64)
+    flux = flux.index_add_(0, key, o["fluxes"][m].double()).view(P, U)
+    tm = inside(o["true_locs"], o["shape"])
+    tkey = index(o["true_locs"][tm])
+    tcount = torch.bincount(tkey, minlength=U).double()
+    tflux = torch.zeros(U, dtype=torch.float64)
+    tflux = tflux.index_add_(0, tkey, o["true_fluxes"][tm].double())
+    i, j = torch.arange(U) // nw, torch.arange(U) % nw
+    edge = (i == 0) | (i == nh - 1) | (j == 0) | (j == nw - 1)
+    return dict(count=(count, tcount), flux=(flux, tflux), edge=edge)
+
+
+def boundary_distance(locs, tile):
+    d = torch.minimum(locs % tile, tile - locs % tile)
+    return d.min(-1).values
+
+
+def hist(x, edges):
+    idx = torch.bucketize(x, torch.tensor(edges), right=True) - 1
+    ok = (idx >= 0) & (idx < len(edges) - 1)
+    return torch.bincount(idx[ok], minlength=len(edges) - 1).double()
+
+
+def match(true_locs, true_mags, est_locs, est_mags, locs_tol=0.5, mags_tol=0.5):
+    """Optimal one-to-one matching within the tolerances.
+
+    Returns bool masks over the true and the estimated sources.
+    """
+    tm = torch.zeros(len(true_locs), dtype=torch.bool)
+    em = torch.zeros(len(est_locs), dtype=torch.bool)
+    if len(true_locs) == 0 or len(est_locs) == 0:
+        return tm, em
+    dist = (true_locs[:, None] - est_locs[None]).norm(dim=-1)
+    bad = (dist > locs_tol) | ((true_mags[:, None] - est_mags[None]).abs() > mags_tol)
+    rows, cols = linear_sum_assignment((dist + bad * 1e6).numpy())
+    ok = ~bad[rows, cols]
+    tm[torch.as_tensor(rows)[ok]] = True
+    em[torch.as_tensor(cols)[ok]] = True
+    return tm, em
+
+
+def image_metrics(o, gen, num_match=50):
+    """All per-image quantities, as sums that pool over images."""
+    cfg = o["config"]
+    oracle, tile = cfg["oracle"], cfg["tile"]
+    P = o["num_catalogs"]
+    shape = o["shape"]
+    out = dict(
+        seconds=o["seconds"], iters=max(x["num_iters"] for x in o["diagnostics"])
+    )
+    caps = [c for x in o["diagnostics"] for c in (x["cap_hit"] or [])]
+    out["cap_hit"] = max(caps) if caps else 0.0
+
+    # --- ranks and bias per unit
+    sizes = [s for s in (8, 16) if not oracle or s <= tile]
+    for size in sizes:
+        t = unit_tables(o, size)
+        for q in ("count", "flux"):
+            draws, truth = t[q]
+            u = pit(draws, truth, gen)
+            for part, sel in (("all", slice(None)), ("interior", ~t["edge"])):
+                k = f"{q}{size}_{part}"
+                out[k + "_pit"] = u[sel]
+                out[k + "_bias"] = (draws.mean(0) - truth)[sel]
+    if not oracle:
+        t = unit_tables(o, max(shape))  # the whole image as one unit
+        assert t["count"][1].numel() == 1
+        for q in ("count", "flux"):
+            draws, truth = t[q]
+            out[f"{q}_image_pit"] = pit(draws, truth, gen)
+            out[f"{q}_image_bias"] = draws.mean(0) - truth
+            out[f"{q}_image_sd"] = draws.std(0)
+        ll = o["loglik"].double()
+        out["loglik_image_pit"] = pit(
+            ll[:, None], torch.tensor([o["loglik_true"]]), gen
+        )
+        out["loglik_image_bias"] = ll.mean(0, keepdim=True) - o["loglik_true"]
+
+    # --- counts by magnitude: posterior mean vs truth (sums over the image)
+    m, tm = inside(o["locs"], shape), inside(o["true_locs"], shape)
+    em, tmag = mags(o["fluxes"]), mags(o["true_fluxes"])
+    out["mag_est"] = hist(em[m], MAG_EDGES) / P
+    out["mag_true"] = hist(tmag[tm], MAG_EDGES)
+
+    # --- profiles: distance to the tile boundary, all and faint sources
+    for name, lim in (("all", math.inf), ("faint", FAINT)):
+        e = m & (o["fluxes"] < lim)
+        t_ = tm & (o["true_fluxes"] < lim)
+        out[f"boundary_{name}_est"] = (
+            hist(boundary_distance(o["locs"][e], tile), BOUNDARY_EDGES) / P
+        )
+        out[f"boundary_{name}_true"] = hist(
+            boundary_distance(o["true_locs"][t_], tile), BOUNDARY_EDGES
+        )
+    # --- faint sources by distance to the nearest bright true source
+    bright = o["true_locs"][o["true_fluxes"] > BRIGHT]
+    if len(bright):
+        e = m & (o["fluxes"] < FAINT)
+        t_ = tm & (o["true_fluxes"] < FAINT)
+
+        def nearest(x):
+            return torch.cat(
+                [torch.cdist(c, bright).min(-1).values for c in x.split(100000)]
+            )
+
+        out["near_est"] = hist(nearest(o["locs"][e]), NEAR_EDGES) / P
+        out["near_true"] = hist(nearest(o["true_locs"][t_]), NEAR_EDGES)
+    else:
+        out["near_est"] = out["near_true"] = torch.zeros(len(NEAR_EDGES) - 1).double()
+
+    # --- matching on a subset of catalogs
+    nb = len(MAG_EDGES) - 1
+    tot = {k: torch.zeros(nb, dtype=torch.float64) for k in ("et", "em", "tt", "tm")}
+    order = torch.argsort(o["cat"].long(), stable=True)
+    cats, counts = torch.unique_consecutive(o["cat"][order].long(), return_counts=True)
+    starts = dict(zip(cats.tolist(), (counts.cumsum(0) - counts).tolist()))
+    sizes_ = dict(zip(cats.tolist(), counts.tolist()))
+    pick = torch.randperm(P, generator=gen)[:num_match].tolist()
+    for c in pick:
+        rows = order[starts[c] : starts[c] + sizes_[c]] if c in starts else order[:0]
+        el, emg = o["locs"][rows], em[rows]
+        a, b = match(o["true_locs"], tmag, el, emg)
+        ein = inside(el, shape)
+        tot["et"] += hist(emg[ein], MAG_EDGES)
+        tot["em"] += hist(emg[ein & b], MAG_EDGES)
+        tot["tt"] += hist(tmag[tm], MAG_EDGES)
+        tot["tm"] += hist(tmag[tm & a], MAG_EDGES)
+    for k, v in tot.items():
+        out["match_" + k] = v / len(pick)
+    return out
+
+
+def ratio(num, den, gen, reps=1000):
+    """Ratio of sums over images with a bootstrap (over images) standard error.
+
+    num, den: [I, ...] tensors. Returns (estimate, se) with the trailing shape.
+    """
+    num, den = num.double(), den.double()
+    est = num.sum(0) / den.sum(0)
+    idx = torch.randint(len(num), (reps, len(num)), generator=gen)
+    boot = num[idx].sum(1) / den[idx].sum(1)
+    return est, boot.std(0)
+
+
+def summarize(per_image, gen):
+    """Pool per-image metrics into estimates with standard errors."""
+    S = {"num_images": len(per_image)}
+    for k in ("seconds", "iters", "cap_hit"):
+        S[k] = torch.tensor([float(x[k]) for x in per_image])
+    keys = [k for k in per_image[0] if k.endswith("_pit")]
+    for k in keys:
+        base = k[: -len("_pit")]
+        us = [x[k] for x in per_image]
+        n = torch.tensor([float(len(u)) for u in us])
+        for lv in LEVELS:
+            lo, hi = (1 - lv) / 2, (1 + lv) / 2
+            cov = torch.tensor([float(((u >= lo) & (u <= hi)).sum()) for u in us])
+            S[f"{base}_cov{int(lv * 100)}"] = ratio(cov, n, gen)
+        S[f"{base}_pitmean"] = ratio(torch.tensor([float(u.sum()) for u in us]), n, gen)
+        S[f"{base}_pit"] = torch.cat(us)
+        b = [x[base + "_bias"] for x in per_image]
+        S[f"{base}_bias"] = ratio(torch.tensor([float(v.sum()) for v in b]), n, gen)
+    for k in ("count_image_sd", "flux_image_sd"):
+        if k in per_image[0]:
+            S[k] = torch.cat([x[k] for x in per_image]).mean().item()
+
+    def stack(k):
+        return torch.stack([x[k] for x in per_image])
+
+    S["mag"] = ratio(stack("mag_est"), stack("mag_true"), gen)
+    S["mag_true"] = stack("mag_true").sum(0)
+    for name in ("all", "faint"):
+        S[f"boundary_{name}"] = ratio(
+            stack(f"boundary_{name}_est"), stack(f"boundary_{name}_true"), gen
+        )
+    S["near"] = ratio(stack("near_est"), stack("near_true"), gen)
+    S["precision"] = ratio(stack("match_em"), stack("match_et"), gen)
+    S["recall"] = ratio(stack("match_tm"), stack("match_tt"), gen)
+    p, r = S["precision"][0], S["recall"][0]
+    S["f1"] = 2 * p * r / (p + r)
+    S["precision_all"] = ratio(stack("match_em").sum(1), stack("match_et").sum(1), gen)
+    S["recall_all"] = ratio(stack("match_tm").sum(1), stack("match_tt").sum(1), gen)
+    return S
+
+
+def load_runs(config, file=None, indices=None):
+    paths = glob.glob(os.path.join(HERE, "results", "study", config, "synthetic_*.pt"))
+
+    def idx(p):
+        return int(os.path.splitext(p)[0].rsplit("_", 1)[1])
+
+    if file is not None:
+        stem = os.path.splitext(file)[0]
+        paths = [p for p in paths if os.path.basename(p).rsplit("_", 1)[0] == stem]
+    if indices is not None:
+        a, b = (int(x) for x in indices.split(":"))
+        paths = [p for p in paths if a <= idx(p) < b]
+    return [
+        torch.load(p)
+        for p in sorted(
+            paths, key=lambda p: (os.path.basename(p).rsplit("_", 1)[0], idx(p))
+        )
+    ]
+
+
+def fmt(est_se, digits=3):
+    e, s = est_se
+    return f"{e.item():.{digits}f} ({s.item():.{digits}f})"
+
+
+def report(config, S):
+    print(
+        f"\n=== {config}: {S['num_images']} images, "
+        f"{S['seconds'].mean():.0f} s per image, max iters {int(S['iters'].max())}, "
+        f"max cap-hit rate {S['cap_hit'].max():.4f}"
+    )
+    print("  calibration (nominal 0.50 / 0.90 / 0.5 / 0); standard errors in brackets")
+    print(
+        f"  {'quantity':<22}{'cover 50%':>16}{'cover 90%':>16}{'mean rank':>16}{'bias':>20}"
+    )
+    for k in sorted(k[: -len("_pitmean")] for k in S if k.endswith("_pitmean")):
+        d = 1 if k.startswith(("flux", "loglik")) else 3
+        print(
+            f"  {k:<22}{fmt(S[k + '_cov50']):>16}{fmt(S[k + '_cov90']):>16}"
+            f"{fmt(S[k + '_pitmean']):>16}{fmt(S[k + '_bias'], d):>20}"
+        )
+    if "count_image_sd" in S:
+        print(
+            f"  mean posterior sd: image count {S['count_image_sd']:.1f}, image flux {S['flux_image_sd']:.0f}"
+        )
+
+    def row(label, es):
+        e, s = es
+        print(
+            f"  {label:<26}"
+            + " ".join(f"{a:5.2f}({b:4.2f})" for a, b in zip(e.tolist(), s.tolist()))
+        )
+
+    print(
+        "  by magnitude bin "
+        + " ".join(f"{a:g}-{b:g}" for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:]))
+        + f"   (true sources: {[int(v) for v in S['mag_true'].tolist()]})"
+    )
+    row("posterior / true count", S["mag"])
+    row("precision", S["precision"])
+    row("recall", S["recall"])
+    print(
+        f"  overall precision {fmt(S['precision_all'])}, recall {fmt(S['recall_all'])}"
+    )
+    print(
+        "  posterior / true sources by distance to tile boundary, bins "
+        + str(BOUNDARY_EDGES)
+    )
+    row("all sources", S["boundary_all"])
+    row(f"faint (< {FAINT} nmgy)", S["boundary_faint"])
+    print(
+        f"  faint posterior / true by distance to nearest bright (> {BRIGHT:g} nmgy) true source, bins {NEAR_EDGES}"
+    )
+    row("faint sources", S["near"])
+
+
+def figure(config, S, path):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, accent = "#33373d", "#2f6fb0"
+    keys = [
+        k[: -len("_pitmean")]
+        for k in S
+        if k.endswith("_pitmean") and "interior" not in k
+    ]
+    n = len(keys)
+    fig, axes = plt.subplots(2, max(n, 4), figsize=(3.1 * max(n, 4), 6.2))
+    for ax in axes.ravel():
+        ax.tick_params(colors=ink, labelsize=8)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    for ax, k in zip(axes[0], keys):
+        u = S[k + "_pit"]
+        ax.hist(u.numpy(), bins=10, range=(0, 1), color=accent, edgecolor="white")
+        ax.axhline(len(u) / 10, color=ink, lw=1, ls="--")
+        ax.set_title(
+            f"{k.replace('_all', '')}: rank of truth (n={len(u)})",
+            fontsize=9,
+            color=ink,
+        )
+        ax.set_xlabel("rank (flat if calibrated)", fontsize=8)
+    for ax in axes[0][n:]:
+        ax.axis("off")
+    mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
+    ax = axes[1][0]
+    for name, c in (("precision", accent), ("recall", "#c8642a")):
+        e, s = S[name]
+        ax.errorbar(
+            mid,
+            e.numpy(),
+            yerr=2 * s.numpy(),
+            color=c,
+            marker="o",
+            ms=4,
+            lw=1.5,
+            label=name,
+        )
+    ax.set_ylim(0, 1.02)
+    ax.legend(fontsize=8, frameon=False)
+    ax.set_title("matching by magnitude", fontsize=9, color=ink)
+    ax.set_xlabel("magnitude", fontsize=8)
+    panels = [
+        (axes[1][1], "mag", mid, "posterior / true count by magnitude", "magnitude"),
+        (
+            axes[1][2],
+            "boundary_all",
+            None,
+            "posterior / true by distance to tile boundary",
+            "distance (px)",
+        ),
+        (
+            axes[1][3],
+            "near",
+            None,
+            "faint posterior / true by distance to bright star",
+            "distance (px)",
+        ),
+    ]
+    for ax, k, x, title, xl in panels:
+        e, s = S[k]
+        edges = BOUNDARY_EDGES if k.startswith("boundary") else NEAR_EDGES
+        xs = x or list(range(len(e)))
+        ok = torch.isfinite(e)
+        ax.errorbar(
+            [v for v, o_ in zip(xs, ok) if o_],
+            e[ok].numpy(),
+            yerr=2 * s[ok].numpy(),
+            color=accent,
+            marker="o",
+            ms=4,
+            lw=1.5,
+        )
+        if k == "boundary_all":
+            e2, s2 = S["boundary_faint"]
+            ok2 = torch.isfinite(e2)
+            ax.errorbar(
+                [v for v, o_ in zip(xs, ok2) if o_],
+                e2[ok2].numpy(),
+                yerr=2 * s2[ok2].numpy(),
+                color="#c8642a",
+                marker="s",
+                ms=4,
+                lw=1.5,
+                label="faint",
+            )
+            ax.plot([], [], color=accent, marker="o", ms=4, label="all")
+            ax.legend(fontsize=8, frameon=False)
+        if x is None:
+            ax.set_xticks(xs)
+            ax.set_xticklabels(
+                [f"{a:g}-{b:g}" for a, b in zip(edges[:-1], edges[1:])], fontsize=7
+            )
+        ax.axhline(1, color=ink, lw=1, ls="--")
+        ax.set_title(title, fontsize=9, color=ink)
+        ax.set_xlabel(xl, fontsize=8)
+    for ax in axes[1][4:]:
+        ax.axis("off")
+    fig.suptitle(
+        f"{config}: {S['num_images']} synthetic images (error bars: 2 standard errors over images)",
+        fontsize=11,
+        color=ink,
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def detection_map(o, path, num_catalogs=300):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    H, W = o["shape"]
+    tile = o["config"]["tile"]
+    keep = o["cat"].long() < num_catalogs
+    fig, ax = plt.subplots(figsize=(9, 9))
+    size = lambda f: 4 + 14 * (torch.log10(f) + 0.6).clamp(min=0)  # noqa: E731
+    ax.scatter(
+        o["locs"][keep, 1],
+        o["locs"][keep, 0],
+        s=size(o["fluxes"][keep]) * 0.4,
+        color="#2f6fb0",
+        alpha=0.03,
+        linewidths=0,
+    )
+    ax.scatter(
+        o["true_locs"][:, 1],
+        o["true_locs"][:, 0],
+        s=size(o["true_fluxes"]) * 4,
+        facecolors="none",
+        edgecolors="#c8642a",
+        linewidths=1.0,
+    )
+    for v in range(0, H + 1, tile):
+        ax.axhline(v, color="#9aa0a8", lw=0.5)
+    for v in range(0, W + 1, tile):
+        ax.axvline(v, color="#9aa0a8", lw=0.5)
+    ax.set_xlim(-4, W + 4)
+    ax.set_ylim(H + 4, -4)
+    ax.set_aspect("equal")
+    kind = (
+        "oracle (each tile given the truth elsewhere)"
+        if o["config"]["oracle"]
+        else "checkerboard"
+    )
+    ax.set_title(
+        f"{kind}, {tile}-px tiles, image {o['index']}: true sources (orange rings) and\nsources of {num_catalogs} posterior catalogs (blue); marker size grows with flux",
+        fontsize=10,
+    )
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("configs", nargs="+")
+    ap.add_argument("--file")
+    ap.add_argument("--indices")
+    ap.add_argument("--maps", type=int, default=0)
+    args = ap.parse_args()
+    figs = os.path.join(HERE, "results", "figures")
+    os.makedirs(figs, exist_ok=True)
+    for config in args.configs:
+        runs = load_runs(config, args.file, args.indices)
+        if not runs:
+            print(f"{config}: no results")
+            continue
+        gen = torch.Generator().manual_seed(0)
+        S = summarize([image_metrics(o, gen) for o in runs], gen)
+        report(config, S)
+        torch.save(S, os.path.join(HERE, "results", "study", config, "metrics.pt"))
+        figure(config, S, os.path.join(figs, f"study_{config}.png"))
+        for o in runs[: args.maps]:
+            detection_map(o, os.path.join(figs, f"map_{config}_{o['index']}.png"))
+
+
+if __name__ == "__main__":
+    main()

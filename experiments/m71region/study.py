@@ -1,0 +1,195 @@
+#!/usr/bin/env python
+"""Run one sampler configuration over many synthetic images.
+
+Usage:
+    study.py CONFIG --file F --indices A:B --gpu G [--seed S] [--tag T]
+
+CONFIG names an entry of CONFIGS below. One process loops over the images
+A..B-1 of data/F on one GPU and writes results/study/CONFIG[-T]/<F>_<i>.pt
+(existing files are skipped), each with:
+  cat [n] int16, locs [n, 2], fluxes [n]: every "on" source of every posterior
+      catalog (latent ring included), flattened; cat is the catalog index
+  num_catalogs, true_locs, true_fluxes (on sources), seconds, the settings,
+  light per-run diagnostics, and (full runs only) the full-image
+  log-likelihood of a subset of catalogs and of the truth.
+
+Configurations are either a full checkerboard run or an "oracle" run (every
+tile sampled given the true sources of all other tiles; see
+smcdet.checkerboard.run_oracle_tiles), which tests the within-tile sampler
+without tiling error. In an oracle run the rows are not joint catalogs: only
+functions of a single tile's sources are posterior draws.
+
+Slots: every configuration uses SLOT_DENSITY slots per square pixel, so the
+on-probability (0.1) and hence the prior are the same for every tile size
+(up to the per-cell cap), and one set of images serves all configurations.
+"""
+
+import argparse
+import os
+import sys
+import time
+
+import torch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+from common import DATA, HERE, load_params, make_pixel_model  # noqa: E402
+from run import SMC_DEFAULTS  # noqa: E402
+from simulate import flux_kwargs, make_layout  # noqa: E402
+
+from smcdet.checkerboard import run_checkerboard, run_oracle_tiles  # noqa: E402
+
+SLOT_DENSITY = 20 / 64  # slots per square pixel (20 per 8x8 tile)
+
+BASE = dict(groups=50, per_group=100, w=2, oracle=False, smc=dict(num_sweeps=10))
+
+
+def _cfg(**kw):
+    out = dict(BASE, **kw)
+    out["smc"] = dict(BASE["smc"], **kw.get("smc", {}))
+    return out
+
+
+CONFIGS = dict(
+    # full checkerboard: tile size and padding reach r (w_processed = r)
+    A_t8r4=_cfg(tile=8, r=4),
+    B_t16r4=_cfg(tile=16, r=4),
+    C_t16r8=_cfg(tile=16, r=8),
+    D_t32r8=_cfg(tile=32, r=8),
+    E_t32r16=_cfg(tile=32, r=16),
+    # oracle: each tile given the truth elsewhere; window core + r into others.
+    # 10 groups of 100 particles per tile: the same sampler as a tile of a
+    # later color (100 particles per run), with 1,000 draws for the ranks.
+    O_t8=_cfg(tile=8, r=4, oracle=True, groups=10),
+    O_t16=_cfg(tile=16, r=8, oracle=True, groups=10),
+    O_t32=_cfg(tile=32, r=8, oracle=True, groups=10),
+)
+
+# Mixing variants (step 2): random-walk scales that depend on flux and
+# temperature (smcdet.tempered rw_scale="fisher"), capped at the baseline
+# scales (f) or at wider ones (fw).
+FISHER = dict(rw_scale="fisher")
+FISHER_WIDE = dict(rw_scale="fisher", locs_stdev=1.0, fluxes_stdev=1.0)
+CONFIGS.update(
+    O_t8_f=_cfg(tile=8, r=4, oracle=True, groups=10, smc=FISHER),
+    O_t8_fw=_cfg(tile=8, r=4, oracle=True, groups=10, smc=FISHER_WIDE),
+    O_t16_f=_cfg(tile=16, r=8, oracle=True, groups=10, smc=FISHER),
+    O_t16_fw=_cfg(tile=16, r=8, oracle=True, groups=10, smc=FISHER_WIDE),
+    O_t32_f=_cfg(tile=32, r=8, oracle=True, groups=10, smc=FISHER),
+    O_t32_fw=_cfg(tile=32, r=8, oracle=True, groups=10, smc=FISHER_WIDE),
+)
+
+
+def flatten(locs, fluxes):
+    """On sources of every catalog: cat [n] int16, locs [n, 2], fluxes [n]."""
+    assert locs.shape[0] < 2**15
+    cat, slot = torch.nonzero(fluxes > 0, as_tuple=True)
+    return cat.to(torch.int16).cpu(), locs[cat, slot].cpu(), fluxes[cat, slot].cpu()
+
+
+def logliks(pm, image, locs, fluxes, true_locs, true_fluxes, num=500):
+    """Full-image log-likelihood of a random subset of catalogs and the truth."""
+    H, W = image.shape
+    sel = torch.randperm(locs.shape[0])[:num]
+    zero = torch.zeros(1, 2)
+    ll = pm.loglik(
+        image[None], pm.render(locs[sel][None], fluxes[sel][None], zero, H, W)
+    )
+    rt = pm.render(true_locs[None, None], true_fluxes[None, None], zero, H, W)
+    return ll[0].cpu(), pm.loglik(image[None], rt)[0, 0].item()
+
+
+def run_one(cfg, params, d, index, seed, dev):
+    image = d["images"][index].to(dev)
+    H, W = image.shape
+    tile = cfg["tile"]
+    layout = make_layout(params, H, W, tile, round(SLOT_DENSITY * tile * tile))
+    pm = make_pixel_model({**params, "psf_radius": d["psf_radius"]})
+    smc = dict(SMC_DEFAULTS, **cfg["smc"])
+    tl, tf = d["locs"][index].to(dev), d["fluxes"][index].to(dev)
+    tl, tf = tl[tf > 0], tf[tf > 0]
+    torch.manual_seed(seed * 100003 + index)
+    torch.cuda.reset_peak_memory_stats(dev)
+    torch.cuda.synchronize(dev)
+    start = time.perf_counter()
+    common = dict(tiles_per_batch=cfg.get("tiles_per_batch"), **smc)
+    if cfg["oracle"]:
+        locs, fluxes, diag = run_oracle_tiles(
+            image, layout, pm, flux_kwargs(params), tl, tf,
+            cfg["groups"], cfg["per_group"], w=cfg["w"], w_processed=cfg["r"], **common,
+        )  # fmt: skip
+    else:
+        locs, fluxes, diag = run_checkerboard(
+            image, layout, pm, flux_kwargs(params),
+            cfg["groups"], cfg["per_group"], w=cfg["w"], r=cfg["r"], **common,
+        )  # fmt: skip
+    torch.cuda.synchronize(dev)
+    seconds = time.perf_counter() - start
+    cat, fl, ff = flatten(locs, fluxes)
+    out = dict(
+        cat=cat,
+        locs=fl,
+        fluxes=ff,
+        num_catalogs=locs.shape[0],
+        true_locs=tl.cpu(),
+        true_fluxes=tf.cpu(),
+        shape=(H, W),
+        seconds=seconds,
+        peak_memory_gb=torch.cuda.max_memory_allocated(dev) / 1e9,
+        config=cfg,
+        index=index,
+        seed=seed,
+        diagnostics=[
+            {
+                k: x[k]
+                for k in ("stage", "color", "seconds", "num_iters", "cap_hit", "cost", "batch_size")
+            }
+            for x in diag
+        ],
+    )  # fmt: skip
+    if not cfg["oracle"]:
+        out["loglik"], out["loglik_true"] = logliks(pm, image, locs, fluxes, tl, tf)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("config", choices=sorted(CONFIGS))
+    ap.add_argument("--file", required=True)
+    ap.add_argument("--indices", required=True, help="A:B (images A..B-1)")
+    ap.add_argument("--gpu", type=int, required=True)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--tag", default="")
+    args = ap.parse_args()
+
+    torch.set_default_device(f"cuda:{args.gpu}")
+    dev = torch.get_default_device()
+    params = load_params()
+    d = torch.load(os.path.join(DATA, args.file))
+    cfg = CONFIGS[args.config]
+    name = args.config + (f"-{args.tag}" if args.tag else "")
+    outdir = os.path.join(HERE, "results", "study", name)
+    os.makedirs(outdir, exist_ok=True)
+    a, b = (int(x) for x in args.indices.split(":"))
+    stem = os.path.splitext(args.file)[0]
+    for i in range(a, b):
+        path = os.path.join(outdir, f"{stem}_{i}.pt")
+        if os.path.exists(path):
+            continue
+        out = run_one(cfg, params, d, i, args.seed, dev)
+        torch.save(out, path + ".tmp")
+        os.replace(path + ".tmp", path)
+        shape = torch.tensor(out["shape"], device="cpu")
+        inside = ((out["locs"] >= 0) & (out["locs"] < shape)).all(-1)
+        tin = ((out["true_locs"] >= 0) & (out["true_locs"] < shape)).all(-1)
+        print(
+            f"{name} image {i}: {out['seconds']:.0f} s, peak {out['peak_memory_gb']:.1f} GB, "
+            f"iters {max(x['num_iters'] for x in out['diagnostics'])}, "
+            f"mean count {inside.sum().item() / out['num_catalogs']:.1f} (truth {int(tin.sum())})",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    main()

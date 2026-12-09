@@ -234,6 +234,17 @@ class TemperedSMC(object):
             depends only on the likelihood ratio; these moves let a faint
             "reservoir" source become a detection anywhere in its cell, and
             vice versa (the fixed-dimensional analog of birth/death moves).
+        rw_scale: None (fixed scales), or "fisher": the random-walk scales of
+            a source depend on its flux and on the temperature, as
+            rw_kappa / sqrt(tau * I), where I is the Fisher information of an
+            isolated source of that flux about its location or log flux (the
+            posterior precision at tau = 1), capped at locs_stdev and
+            fluxes_stdev. Bright sources are located to a small fraction of a
+            pixel, so a fixed scale that suits faint sources is almost never
+            accepted for them. The scale depends on the current flux, so the
+            proposal is not symmetric and the MH ratio includes it. Needs
+            flux_proposal="log".
+        rw_kappa: see rw_scale (about 2.4 / sqrt(3) for three coordinates)
         num_sweeps: MH sweeps over all d slots per SMC iteration
         ess_threshold_prop: adaptive tempering keeps ESS at this fraction of N
         init_state: optional (locs, fluxes) to start from instead of the prior;
@@ -259,6 +270,8 @@ class TemperedSMC(object):
         flux_proposal="linear",
         prior_proposal_prob=0.0,
         profile=False,
+        rw_scale=None,
+        rw_kappa=1.4,
     ):
         self.prior = prior
         self.pm = pixel_model
@@ -281,6 +294,15 @@ class TemperedSMC(object):
                 "a spike-and-slab prior needs prior_proposal_prob > 0: random "
                 "walks never turn an off slot on"
             )
+        if rw_scale not in (None, "fisher"):
+            raise ValueError("rw_scale must be None or 'fisher'")
+        if rw_scale == "fisher" and flux_proposal != "log":
+            raise ValueError("rw_scale='fisher' needs flux_proposal='log'")
+        self.rw_scale = rw_scale
+        self.rw_kappa = rw_kappa
+        if rw_scale == "fisher":
+            self._fisher = self._fisher_table()
+        self.tau = torch.zeros(self.B)
         self.cost = dict(mh_proposals=0, dense_pixel_evals=0, patch_pixel_evals=0)
         # profiling (off by default): wall time per section, synchronizing the
         # GPU at each boundary, and proposal/acceptance counts per SMC iteration
@@ -409,6 +431,54 @@ class TemperedSMC(object):
 
     # ----- mutation -----
 
+    def _fisher_table(self, num=96):
+        """Fisher information of an isolated source, on a grid of fluxes.
+
+        For a source of flux f at the center of a pixel, on the background,
+        with per-pixel noise variance v = noise_additive +
+        noise_multiplicative * rate (its dependence on the parameters is
+        ignored), the information about a location coordinate is
+        sum (d light / d x)^2 / v (averaged over the two coordinates) and
+        about log f it is sum light^2 / v.
+
+        Returns:
+            (log f_0, step in log f, log I_loc [num], log I_logflux [num])
+        """
+        pm = self.pm
+        R = pm.psf_radius
+        P = 2 * R + 1
+        lo, hi = math.log(self.prior.flux_lower), math.log(self.prior.flux_upper)
+        f = torch.linspace(lo, hi, num).exp()
+        origin = torch.zeros(num, 2)
+        center = torch.tensor([R + 0.5, R + 0.5])
+
+        def light(shift):
+            loc = (center + torch.tensor(shift)).expand(num, 2)
+            return pm.contribution_flat(loc, f, origin, P, P)  # [num, P, P]
+
+        eps = 0.01
+        mid = light([0.0, 0.0])
+        var = pm.noise_additive + pm.noise_multiplicative * (pm.background + mid)
+        dh = (light([eps, 0.0]) - light([-eps, 0.0])) / (2 * eps)
+        dw = (light([0.0, eps]) - light([0.0, -eps])) / (2 * eps)
+        info_loc = 0.5 * ((dh**2 + dw**2) / var).sum((-1, -2))
+        info_flux = (mid**2 / var).sum((-1, -2))
+        return lo, (hi - lo) / (num - 1), info_loc.log(), info_flux.log()
+
+    def _rw_scales(self, f):
+        """Random-walk scales (location, log flux) for sources of flux f
+        [B, N, d] (> 0) at the current temperatures."""
+        lo, step, log_il, log_if = self._fisher
+        t = ((f.log() - lo) / step).clamp(0, len(log_il) - 1 - 1e-4)
+        i = t.floor().long()
+        w = t - i
+        tau = self.tau.view(-1, 1, 1).clamp(min=1e-12)
+        out = []
+        for tab, cap in ((log_il, self.locs_stdev), (log_if, self.fluxes_stdev)):
+            log_info = (1 - w) * tab[i] + w * tab[i + 1]
+            out.append((self.rw_kappa / (tau * log_info.exp()).sqrt()).clamp(max=cap))
+        return out
+
     def _propose_sweep(self):
         """Proposals for every slot, given the current state.
 
@@ -434,29 +504,38 @@ class TemperedSMC(object):
         on = F > 0 if self.prior.spike_and_slab else None
         fj = F if on is None else torch.where(on, F, lo_f)
 
-        # random-walk proposal
-        lp = _truncnorm_sample(L, self.locs_stdev, lo_l, hi_l)
-        log_q_ratio = _truncnorm_logpdf(L, lp, self.locs_stdev, lo_l, hi_l).sum(
-            -1
-        ) - _truncnorm_logpdf(lp, L, self.locs_stdev, lo_l, hi_l).sum(-1)
+        # random-walk proposal. sl, sf: scales of the forward move (from the
+        # current state); sl_rev, sf_rev: of the reverse move (from the proposal)
+        if self.rw_scale is None:
+            sl = sl_rev = self.locs_stdev
+            sf = sf_rev = self.fluxes_stdev
+        else:
+            sl, sf = self._rw_scales(fj)
+            sl = sl[..., None]
+        lp = _truncnorm_sample(L, sl, lo_l, hi_l)
         if self.flux_proposal == "linear":
             fp = _truncnorm_sample(fj, self.fluxes_stdev, lo_f, hi_f)
             log_q_ratio = (
-                log_q_ratio
+                _truncnorm_logpdf(L, lp, sl, lo_l, hi_l).sum(-1)
+                - _truncnorm_logpdf(lp, L, sl, lo_l, hi_l).sum(-1)
                 + _truncnorm_logpdf(fj, fp, self.fluxes_stdev, lo_f, hi_f)
                 - _truncnorm_logpdf(fp, fj, self.fluxes_stdev, lo_f, hi_f)
             )
         else:
             # truncated normal on log flux; q(f'|f) = TN(log f'; log f) / f'
             lf, llo, lhi = fj.log(), lo_f.log(), hi_f.log()
-            lfp = _truncnorm_sample(lf, self.fluxes_stdev, llo, lhi)
+            lfp = _truncnorm_sample(lf, sf, llo, lhi)
             fp = lfp.exp().clamp(min=lo_f, max=hi_f)
             lfp = fp.log()
+            if self.rw_scale is not None:
+                sl_rev, sf_rev = self._rw_scales(fp)
+                sl_rev = sl_rev[..., None]
             log_q_ratio = (
-                log_q_ratio
-                + _truncnorm_logpdf(lf, lfp, self.fluxes_stdev, llo, lhi)
+                _truncnorm_logpdf(L, lp, sl_rev, lo_l, hi_l).sum(-1)
+                - _truncnorm_logpdf(lp, L, sl, lo_l, hi_l).sum(-1)
+                + _truncnorm_logpdf(lf, lfp, sf_rev, llo, lhi)
                 - lf
-                - _truncnorm_logpdf(lfp, lf, self.fluxes_stdev, llo, lhi)
+                - _truncnorm_logpdf(lfp, lf, sf, llo, lhi)
                 + lfp
             )
         # uniform location prior within the cell cancels; Pareto flux prior:

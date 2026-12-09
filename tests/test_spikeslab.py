@@ -295,3 +295,110 @@ def test_cap_hit():
     assert own.counts == (2,)
     f = torch.tensor([[[1.0, 1.0], [1.0, 0.0], [0.0, 0.0], [1.0, 1.0]]])
     assert cb._cap_hit(own, f) == 0.5
+
+
+# ------------------------------------------- flux-dependent random-walk scales
+
+
+def _fisher_smc(prior, pm, N, **kw):
+    return TemperedSMC(
+        prior, pm, [], N, **dict(SMC_PP, rw_scale="fisher", locs_stdev=2.0, fluxes_stdev=1.5, **kw)
+    )  # fmt: skip
+
+
+def test_fisher_scales_shrink_with_flux_and_temperature():
+    prior = _two_cell_prior()
+    pm = PixelModel(**{**M71, "psf_radius": 3})
+    smc = _fisher_smc(prior, pm, 4)
+    f = torch.tensor([0.3, 3.0, 30.0, 300.0, 2000.0]).view(1, 5, 1)
+    smc.tau = torch.tensor([1.0])
+    sl, sf = smc._rw_scales(f)
+    assert (sl[0, 1:, 0] < sl[0, :-1, 0]).all() and (sf[0, 1:, 0] < sf[0, :-1, 0]).all()
+    assert sl.max() <= 2.0 and sf.max() <= 1.5
+    assert sl[0, -1, 0] < 0.02 and sf[0, -1, 0] < 0.02  # bright: far below a pixel
+    smc.tau = torch.tensor([0.25])
+    sl4, sf4 = smc._rw_scales(f)
+    # uncapped scales double when the temperature is four times lower
+    assert torch.allclose(sl4[0, 2:], 2 * sl[0, 2:], rtol=1e-4)
+    assert torch.allclose(sf4[0, 2:], 2 * sf[0, 2:], rtol=1e-4)
+    smc.tau = torch.tensor([0.0])
+    sl0, sf0 = smc._rw_scales(f)
+    assert (sl0 == 2.0).all() and (sf0 == 1.5).all()
+    # the scale is kappa / sqrt(information): check against a direct
+    # computation for one flux (location: move the source by 0.01 pixels)
+    smc.tau = torch.tensor([1.0])
+    R, flux = 3, torch.tensor([30.0])
+    P = 2 * R + 1
+    c = torch.tensor([[R + 0.5, R + 0.5]])
+    z = torch.zeros(1, 2)
+    mid = pm.contribution_reference(c[:, None], flux[:, None], z, P, P)[0, 0]
+    up = pm.contribution_reference(c[:, None] + torch.tensor([0.01, 0.0]), flux[:, None], z, P, P)[0, 0]  # fmt: skip
+    var = pm.noise_additive + pm.noise_multiplicative * (pm.background + mid)
+    info_l = (((up - mid) / 0.01) ** 2 / var).sum()
+    info_f = (mid**2 / var).sum()
+    sl, sf = smc._rw_scales(flux.view(1, 1, 1))
+    assert abs(sl.item() * info_l.sqrt().item() / 1.4 - 1) < 0.05
+    assert abs(sf.item() * info_f.sqrt().item() / 1.4 - 1) < 0.02
+
+
+def test_fisher_random_walk_leaves_spike_prior_invariant():
+    """The scales depend on the current flux, so the proposal is asymmetric;
+    with no likelihood (but scales as at tau = 1) the moves must keep the
+    prior. Prior proposals are made rare so the random walk does the work."""
+    torch.manual_seed(1)
+    prior = _two_cell_prior()
+    pm = PixelModel(**{**M71, "psf_radius": 3})
+    N = 20000
+    smc = _fisher_smc(prior, pm, N, prior_proposal_prob=0.02)
+    smc.locs, smc.fluxes = prior.sample(N)
+    smc.tau = torch.tensor([1.0])
+    for _ in range(60):
+        smc._mutate()
+    on = smc.fluxes[0] > 0
+    for k, q in enumerate([0.2] * 3 + [0.6] * 2):
+        assert abs(on[:, k].float().mean() - q) < 5 * math.sqrt(q * (1 - q) / N)
+    f = smc.fluxes[0][on]
+    assert stats.kstest(f.numpy(), _pareto_cdf).pvalue > 1e-4
+    u = (smc.locs[0] - prior.low[0]) / (prior.high[0] - prior.low[0])
+    assert abs(u.mean() - 0.5) < 0.01 and abs(u.var() - 1 / 12) < 0.005
+
+
+def test_fisher_scales_match_importance_sampling_on_tiny_problem():
+    """Same check as test_reference_matches_importance_sampling_on_tiny_problem
+    with flux-dependent scales and brighter sources (which fixed scales of 0.1
+    pixels handle poorly)."""
+    torch.manual_seed(3)
+    pm = PixelModel(**{**M71, "psf_radius": 3})
+    lay = TileLayout(region_dim=4, tile_dim=4, pad=0, slots_per_core=4, on_rate=0.05)
+    g = lay.global_slots()
+    low, high = g.low_high()
+    prior = CellPrior(low[None], high[None], **FLUX, on_prob=g.on_prob()[None])
+    true_locs = torch.tensor([[[[1.3, 2.2], [2.9, 0.8], [0, 0], [0, 0]]]])
+    true_fluxes = torch.tensor([[[4.0, 1.0, 0.0, 0.0]]])
+    image = pm.sample_image(pm.render(true_locs, true_fluxes, torch.zeros(1, 2), 4, 4))[0, 0]  # fmt: skip
+    Ns = 400000
+    w_all, cnt_all, flux_all = [], [], []
+    for _ in range(5):
+        locs, fluxes = prior.sample(Ns)
+        ll = pm.loglik(image[None], pm.render(locs, fluxes, torch.zeros(1, 2), 4, 4))[0]
+        w_all.append(ll.double())
+        cnt_all.append((fluxes[0] > 0).sum(-1))
+        flux_all.append(fluxes[0].sum(-1).double())
+    ll, cnt, tot = torch.cat(w_all), torch.cat(cnt_all), torch.cat(flux_all)
+    w = (ll - ll.max()).exp()
+    w = w / w.sum()
+    assert 1 / (w**2).sum() > 1000
+    p_is = torch.zeros(5, dtype=torch.float64).index_add_(0, cnt, w)
+    flux_is = (w * tot).sum()
+    flux_sd_is = ((w * tot**2).sum() - flux_is**2).sqrt()
+
+    kw = dict(
+        SMC_PP, num_sweeps=10, rw_scale="fisher", locs_stdev=1.0, fluxes_stdev=1.0
+    )
+    _, f, smc = run_reference(image, lay, pm, FLUX, 8000, **kw)
+    assert (smc.tau == 1).all()
+    p_smc = torch.bincount((f > 0).sum(-1), minlength=5).double() / f.shape[0]
+    assert 0.5 * (p_smc - p_is).abs().sum() < 0.05, (p_smc, p_is)
+    tot_smc = f.sum(-1).double()
+    assert abs(tot_smc.mean() - flux_is) < 0.02 * flux_is, (tot_smc.mean(), flux_is)
+    assert abs(tot_smc.std() / flux_sd_is - 1) < 0.15, (tot_smc.std(), flux_sd_is)
