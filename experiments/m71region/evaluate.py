@@ -469,7 +469,11 @@ def detection_map(o, path, num_catalogs=300):
 
     H, W = o["shape"]
     tile = o["config"]["tile"]
-    keep = o["cat"].long() < num_catalogs
+    # a random subset of catalogs (consecutive catalogs share a history)
+    pick = torch.zeros(o["num_catalogs"], dtype=torch.bool)
+    gen = torch.Generator().manual_seed(0)
+    pick[torch.randperm(o["num_catalogs"], generator=gen)[:num_catalogs]] = True
+    keep = pick[o["cat"].long()]
     fig, ax = plt.subplots(figsize=(9, 9))
     size = lambda f: 4 + 14 * (torch.log10(f) + 0.6).clamp(min=0)  # noqa: E731
     ax.scatter(
@@ -509,9 +513,67 @@ def detection_map(o, path, num_catalogs=300):
     plt.close(fig)
 
 
+def compare(configs, labels, path, title):
+    """Dot plot of the headline metrics of several configurations (from their
+    metrics.pt), one row per configuration."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, accent = "#33373d", "#2f6fb0"
+    S = [
+        torch.load(os.path.join(HERE, "results", "study", c, "metrics.pt"))
+        for c in configs
+    ]
+    full = "count_image_bias" in S[0]
+
+    def pooled(s, key, bins):
+        e, se = s[key]
+        return e[bins].mean().item(), (se[bins] ** 2).sum().sqrt().item() / len(bins)
+
+    def get(s, k):
+        return s[k][0].item(), s[k][1].item()
+
+    panels = [
+        ("sources per 8x8 cell:\nposterior mean - truth", lambda s: get(s, "count8_all_bias"), 0.0),
+        ("posterior / true sources\nwithin 2 px of a tile boundary", lambda s: pooled(s, "boundary_all", [0, 1, 2]), 1.0),
+        ("precision - recall\n(0 if calibrated)", lambda s: (s["precision_all"][0].item() - s["recall_all"][0].item(), (s["precision_all"][1] ** 2 + s["recall_all"][1] ** 2).sqrt().item()), 0.0),
+    ]  # fmt: skip
+    if full:
+        panels += [
+            ("sources per image:\nposterior mean - truth", lambda s: get(s, "count_image_bias"), 0.0),
+            ("log-likelihood:\nposterior mean - truth", lambda s: get(s, "loglik_image_bias"), 0.0),
+        ]  # fmt: skip
+    panels.append(
+        ("seconds per image", lambda s: (s["seconds"].mean().item(), 0.0), None)
+    )
+    fig, axes = plt.subplots(1, len(panels), figsize=(3.0 * len(panels), 0.5 * len(S) + 1.8), sharey=True)  # fmt: skip
+    ys = list(range(len(S)))[::-1]
+    for ax, (name, fn, ref) in zip(axes, panels):
+        vals = [fn(s) for s in S]
+        ax.errorbar([v[0] for v in vals], ys, xerr=[2 * v[1] for v in vals], fmt="o", color=accent, ms=5, lw=1.5)  # fmt: skip
+        if ref is not None:
+            ax.axvline(ref, color=ink, lw=1, ls="--")
+        ax.set_title(name, fontsize=9, color=ink)
+        ax.tick_params(colors=ink, labelsize=8)
+        ax.set_ylim(-0.6, len(S) - 0.4)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+    axes[0].set_yticks(ys)
+    axes[0].set_yticklabels([f"{lab} (n={s['num_images']})" for lab, s in zip(labels, S)], fontsize=9)  # fmt: skip
+    fig.suptitle(title + " (bars: 2 standard errors over images; dashed: calibrated value)", fontsize=10, color=ink)  # fmt: skip
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("configs", nargs="+")
+    ap.add_argument("--compare", help="name of a comparison figure of the configs")
+    ap.add_argument("--labels", nargs="*", help="row labels for --compare")
+    ap.add_argument("--title", default="")
     ap.add_argument("--file")
     ap.add_argument("--indices")
     ap.add_argument("--maps", type=int, default=0)
@@ -530,6 +592,13 @@ def main():
         figure(config, S, os.path.join(figs, f"study_{config}.png"))
         for o in runs[: args.maps]:
             detection_map(o, os.path.join(figs, f"map_{config}_{o['index']}.png"))
+    if args.compare:
+        compare(
+            args.configs,
+            args.labels or args.configs,
+            os.path.join(figs, f"compare_{args.compare}.png"),
+            args.title,
+        )
 
 
 if __name__ == "__main__":

@@ -78,6 +78,31 @@ CONFIGS.update(
     O_t16_fw=_cfg(tile=16, r=8, oracle=True, groups=10, smc=FISHER_WIDE),
     O_t32_f=_cfg(tile=32, r=8, oracle=True, groups=10, smc=FISHER),
     O_t32_fw=_cfg(tile=32, r=8, oracle=True, groups=10, smc=FISHER_WIDE),
+    # convergence check (twice the sweeps) and the split between groups and
+    # particles per group at equal cost
+    O_t8_fw_s20=_cfg(
+        tile=8, r=4, oracle=True, groups=10, smc=dict(FISHER_WIDE, num_sweeps=20)
+    ),
+    O_t8_fw_m400=_cfg(
+        tile=8, r=4, oracle=True, groups=3, per_group=400, smc=FISHER_WIDE
+    ),
+    O_t16_fw_s20=_cfg(
+        tile=16, r=8, oracle=True, groups=10, smc=dict(FISHER_WIDE, num_sweeps=20)
+    ),
+)
+
+# Tiling study (step 1): the full checkerboard with the step-2 kernel, 25
+# groups of 100 (half the default number of catalogs, to screen cheaply).
+CONFIGS.update(
+    A_fw=_cfg(tile=8, r=4, groups=25, smc=FISHER_WIDE),
+    B_fw=_cfg(tile=16, r=4, groups=25, smc=FISHER_WIDE),
+    C_fw=_cfg(tile=16, r=8, groups=25, smc=FISHER_WIDE),
+    D_fw=_cfg(tile=32, r=8, groups=25, smc=FISHER_WIDE),
+    E_fw=_cfg(tile=32, r=16, groups=25, smc=FISHER_WIDE),
+    A_base=_cfg(tile=8, r=4, groups=25),  # baseline kernel, for comparison
+    # window width w into unprocessed tiles (default 2), for 16-px tiles, r = 8
+    C4_fw=_cfg(tile=16, r=8, w=4, groups=25, smc=FISHER_WIDE),
+    C8_fw=_cfg(tile=16, r=8, w=8, groups=25, smc=FISHER_WIDE),
 )
 
 
