@@ -655,6 +655,17 @@ def detection_map(o, path, num_catalogs=300):
         edgecolors="#c8642a",
         linewidths=1.0,
     )
+    if "valid" in o:  # pixels excluded from the likelihood (near saturated stars)
+        ax.imshow(
+            (~o["valid"]).float().numpy(),
+            cmap="Greys",
+            alpha=0.25,
+            vmin=0,
+            vmax=1,
+            extent=(0, W, H, 0),
+            interpolation="nearest",
+            zorder=0,
+        )
     for v in range(0, H + 1, tile):
         ax.axhline(v, color="#9aa0a8", lw=0.5)
     for v in range(0, W + 1, tile):
