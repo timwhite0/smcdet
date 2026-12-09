@@ -3,6 +3,10 @@
 
 Usage:
     study.py CONFIG --file F --indices A:B --gpu G [--seed S] [--tag T]
+    study.py CONFIG --target [--crop H0 W0 H W] [--params P] --gpu G
+        the real M71 target (or a crop of it), with its saturated-star masks
+        and fixed light, against the Hubble catalog; writes
+        results/study/CONFIG[-T]/target[_H0_W0_H_W]_P.pt
 
 CONFIG names an entry of CONFIGS below. One process loops over the images
 A..B-1 of data/F on one GPU and writes results/study/CONFIG[-T]/<F>_<i>.pt
@@ -125,7 +129,33 @@ def logliks(pm, image, locs, fluxes, true_locs, true_fluxes, num=500):
     return ll[0].cpu(), pm.loglik(image[None], rt)[0, 0].item()
 
 
-def run_one(cfg, params, d, index, seed, dev):
+def load_target(crop):
+    """The real target (or a crop): image, valid mask, fixed light, PSF
+    radius, and the Hubble sources that are objects of inference (detectable,
+    not saturated) within 16 pixels of it, in the crop's coordinates."""
+    t = torch.load(os.path.join(DATA, "target.pt"))
+    truth = torch.load(os.path.join(DATA, "truth.pt"))
+    image, valid, fixed = t["image"], t["valid"], t["fixed_light"]
+    keep = truth["detectable"] & ~truth["saturated"]
+    tl, tf = truth["locs"][keep].float(), truth["fluxes"][keep].float()
+    if crop:
+        h0, w0, h, w = crop
+        sl = (slice(h0, h0 + h), slice(w0, w0 + w))
+        image, valid, fixed = image[sl], valid[sl], fixed[sl]
+        tl = tl - torch.tensor([h0, w0], device=tl.device).float()
+    H, W = image.shape
+    near = ((tl > -16) & (tl < torch.tensor([H, W], device=tl.device) + 16)).all(-1)
+    return dict(
+        images=image[None],
+        valid=valid,
+        fixed_light=fixed,
+        locs=tl[near][None],
+        fluxes=tf[near][None],
+        psf_radius=t["psf_radius"],
+    )
+
+
+def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
     image = d["images"][index].to(dev)
     H, W = image.shape
     tile = cfg["tile"]
@@ -134,11 +164,19 @@ def run_one(cfg, params, d, index, seed, dev):
     smc = dict(SMC_DEFAULTS, **cfg["smc"])
     tl, tf = d["locs"][index].to(dev), d["fluxes"][index].to(dev)
     tl, tf = tl[tf > 0], tf[tf > 0]
+    real = "valid" in d  # the real target: masks, fixed light, no log-likelihoods
+    extra = {}
+    if real:
+        if cfg["oracle"]:
+            raise ValueError("oracle runs need synthetic images")
+        extra = dict(valid=d["valid"].to(dev), fixed_light=d["fixed_light"].to(dev))
     torch.manual_seed(seed * 100003 + index)
     torch.cuda.reset_peak_memory_stats(dev)
     torch.cuda.synchronize(dev)
     start = time.perf_counter()
-    common = dict(tiles_per_batch=cfg.get("tiles_per_batch"), **smc)
+    common = dict(
+        tiles_per_batch=tiles_per_batch or cfg.get("tiles_per_batch"), **smc, **extra
+    )
     if cfg["oracle"]:
         locs, fluxes, diag = run_oracle_tiles(
             image, layout, pm, flux_kwargs(params), tl, tf,
@@ -173,7 +211,9 @@ def run_one(cfg, params, d, index, seed, dev):
             for x in diag
         ],
     )  # fmt: skip
-    if not cfg["oracle"]:
+    if real:
+        out["valid"] = d["valid"].cpu()
+    elif not cfg["oracle"]:
         out["loglik"], out["loglik_true"] = logliks(pm, image, locs, fluxes, tl, tf)
     return out
 
@@ -181,8 +221,12 @@ def run_one(cfg, params, d, index, seed, dev):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("config", choices=sorted(CONFIGS))
-    ap.add_argument("--file", required=True)
-    ap.add_argument("--indices", required=True, help="A:B (images A..B-1)")
+    ap.add_argument("--file")
+    ap.add_argument("--indices", help="A:B (images A..B-1)")
+    ap.add_argument("--target", action="store_true", help="the real M71 target")
+    ap.add_argument("--crop", type=int, nargs=4, metavar=("H0", "W0", "H", "W"))
+    ap.add_argument("--params", default="params", help="for --target")
+    ap.add_argument("--tiles-per-batch", type=int)
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tag", default="")
@@ -190,19 +234,26 @@ def main():
 
     torch.set_default_device(f"cuda:{args.gpu}")
     dev = torch.get_default_device()
-    d = torch.load(os.path.join(DATA, args.file))
-    params = load_params(d.get("params", "params"))  # the prior that made them
     cfg = CONFIGS[args.config]
     name = args.config + (f"-{args.tag}" if args.tag else "")
     outdir = os.path.join(HERE, "results", "study", name)
     os.makedirs(outdir, exist_ok=True)
-    a, b = (int(x) for x in args.indices.split(":"))
-    stem = os.path.splitext(args.file)[0]
+    if args.target:
+        d = load_target(args.crop)
+        params = load_params(args.params)
+        a, b = 0, 1
+        crop = "_" + "_".join(str(v) for v in args.crop) if args.crop else ""
+        stem = f"target{crop}_{args.params}"
+    else:
+        d = torch.load(os.path.join(DATA, args.file))
+        params = load_params(d.get("params", "params"))  # the prior that made them
+        a, b = (int(x) for x in args.indices.split(":"))
+        stem = os.path.splitext(args.file)[0]
     for i in range(a, b):
         path = os.path.join(outdir, f"{stem}_{i}.pt")
         if os.path.exists(path):
             continue
-        out = run_one(cfg, params, d, i, args.seed, dev)
+        out = run_one(cfg, params, d, i, args.seed, dev, args.tiles_per_batch)
         torch.save(out, path + ".tmp")
         os.replace(path + ".tmp", path)
         shape = torch.tensor(out["shape"], device="cpu")

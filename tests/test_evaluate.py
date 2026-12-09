@@ -198,3 +198,20 @@ def test_match():
     assert b.tolist() == [False, True, False, False, False]
     a, b = ev.match(tl, tm, el[:0], em[:0])
     assert not a.any() and len(b) == 0
+
+
+def test_drop_masked_removes_sources_on_masked_pixels_only():
+    valid = torch.ones(8, 8, dtype=torch.bool)
+    valid[2, 3] = False
+    o = dict(
+        valid=valid,
+        cat=torch.tensor([0, 0, 1], dtype=torch.int16),
+        locs=torch.tensor([[2.5, 3.9], [2.5, 4.0], [-1.0, 3.5]]),
+        fluxes=torch.tensor([1.0, 2.0, 3.0]),
+        true_locs=torch.tensor([[2.0, 3.0], [3.0, 3.0], [8.5, 9.0]]),
+        true_fluxes=torch.tensor([4.0, 5.0, 6.0]),
+    )
+    out = ev.drop_masked(o)
+    assert out["fluxes"].tolist() == [2.0, 3.0] and out["cat"].tolist() == [0, 1]
+    assert out["true_fluxes"].tolist() == [5.0, 6.0]
+    assert o["fluxes"].tolist() == [1.0, 2.0, 3.0]  # the input is not modified

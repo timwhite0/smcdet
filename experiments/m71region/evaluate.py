@@ -168,8 +168,35 @@ def match(true_locs, true_mags, est_locs, est_mags, locs_tol=0.5, mags_tol=0.5):
     return tm, em
 
 
+def drop_masked(o):
+    """For the real target: remove posterior and true sources that lie on
+    masked pixels (near saturated stars), where the data say nothing. Sources
+    outside the image are kept."""
+    valid = o["valid"]
+    H, W = valid.shape
+
+    def keep(locs):
+        i, j = locs[:, 0].floor().long(), locs[:, 1].floor().long()
+        ins = (i >= 0) & (i < H) & (j >= 0) & (j < W)
+        ok = torch.ones(len(locs), dtype=torch.bool)
+        ok[ins] = valid[i[ins], j[ins]]
+        return ok
+
+    k, tk = keep(o["locs"]), keep(o["true_locs"])
+    return dict(
+        o,
+        cat=o["cat"][k],
+        locs=o["locs"][k],
+        fluxes=o["fluxes"][k],
+        true_locs=o["true_locs"][tk],
+        true_fluxes=o["true_fluxes"][tk],
+    )
+
+
 def image_metrics(o, gen, num_match=50):
     """All per-image quantities, as sums that pool over images."""
+    if "valid" in o:
+        o = drop_masked(o)
     cfg = o["config"]
     oracle, tile = cfg["oracle"], cfg["tile"]
     P = o["num_catalogs"]
@@ -213,6 +240,7 @@ def image_metrics(o, gen, num_match=50):
             out[f"{q}_image_pit"] = pit(draws, truth, gen)
             out[f"{q}_image_bias"] = draws.mean(0) - truth
             out[f"{q}_image_sd"] = draws.std(0)
+    if "loglik" in o and not oracle:
         ll = o["loglik"].double()
         out["loglik_image_pit"] = pit(
             ll[:, None], torch.tensor([o["loglik_true"]]), gen
@@ -329,7 +357,10 @@ def summarize(per_image, gen):
 
 
 def load_runs(config, file=None, indices=None):
-    paths = glob.glob(os.path.join(HERE, "results", "study", config, "synthetic_*.pt"))
+    # synthetic images by default; --file target_<params>.pt (or with a crop,
+    # target_H0_W0_H_W_<params>.pt) selects a run on the real target
+    pattern = "target*.pt" if file and file.startswith("target") else "synthetic_*.pt"
+    paths = glob.glob(os.path.join(HERE, "results", "study", config, pattern))
 
     def idx(p):
         return int(os.path.splitext(p)[0].rsplit("_", 1)[1])
@@ -509,7 +540,7 @@ def figure(config, S, path):
     for ax in axes[1][4:]:
         ax.axis("off")
     fig.suptitle(
-        f"{config}: {S['num_images']} synthetic images (error bars: 2 standard errors over images)",
+        f"{config}: {S['num_images']} images (error bars: 2 standard errors over images)",
         fontsize=11,
         color=ink,
     )
@@ -586,9 +617,7 @@ def paper_figure(config, S, path):
     ax.set_xlabel("magnitude", fontsize=9)
     ax.set_title("sources by magnitude (mean over posterior catalogs)", fontsize=9, color=ink)  # fmt: skip
     ax.legend(fontsize=8, frameon=False)
-    fig.suptitle(
-        f"{config}: {S['num_images']} synthetic 64x64 images", fontsize=11, color=ink
-    )
+    fig.suptitle(f"{config}: {S['num_images']} images", fontsize=11, color=ink)
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
@@ -659,7 +688,7 @@ def compare(configs, labels, path, title):
         torch.load(os.path.join(HERE, "results", "study", *c.split(":")))
         for c in [c if ":" in c else c + ":metrics.pt" for c in configs]
     ]
-    full = "count_image_bias" in S[0]
+    full = all("loglik_image_bias" in s for s in S)
 
     def pooled(s, key, bins):
         e, se = s[key]
