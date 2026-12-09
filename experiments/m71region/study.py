@@ -190,8 +190,8 @@ def main():
 
     torch.set_default_device(f"cuda:{args.gpu}")
     dev = torch.get_default_device()
-    params = load_params()
     d = torch.load(os.path.join(DATA, args.file))
+    params = load_params(d.get("params", "params"))  # the prior that made them
     cfg = CONFIGS[args.config]
     name = args.config + (f"-{args.tag}" if args.tag else "")
     outdir = os.path.join(HERE, "results", "study", name)

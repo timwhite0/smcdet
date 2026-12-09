@@ -46,11 +46,14 @@ def make_layout(params, height, width, tile, slots):
 
 
 def flux_kwargs(params):
-    return dict(
+    out = dict(
         flux_alpha=params["flux_alpha"],
         flux_lower=params["flux_lower"],
         flux_upper=params["flux_upper"],
     )
+    if "flux_break" in params:  # two-segment power law
+        out.update(flux_alpha2=params["flux_alpha2"], flux_break=params["flux_break"])
+    return out
 
 
 def simulate(params, layout, num, seed, psf_radius):
@@ -81,14 +84,16 @@ def main():
     ap.add_argument("--slots", type=int, default=22, help="slots per tile core")
     ap.add_argument("--num", type=int, default=20)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--params", default="params", help="params or params_broken")
     args = ap.parse_args()
 
-    params = load_params()
+    params = load_params(args.params)
     target = torch.load(os.path.join(DATA, "target.pt"))
     psf_radius = target["psf_radius"]
     layout = make_layout(params, args.height, args.width, args.tile, args.slots)
     images, locs, fluxes = simulate(params, layout, args.num, args.seed, psf_radius)
-    name = f"synthetic_{args.height}x{args.width}_t{args.tile}_s{args.slots}_seed{args.seed}.pt"
+    tag = "" if args.params == "params" else "_" + args.params.split("_", 1)[1]
+    name = f"synthetic_{args.height}x{args.width}_t{args.tile}_s{args.slots}{tag}_seed{args.seed}.pt"
     torch.save(
         dict(
             images=images,
@@ -100,6 +105,7 @@ def main():
             slots=args.slots,
             pad=LATENT_PAD,
             psf_radius=psf_radius,
+            params=args.params,
             seed=args.seed,
         ),
         os.path.join(DATA, name),

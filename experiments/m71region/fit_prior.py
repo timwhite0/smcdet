@@ -98,6 +98,39 @@ def pareto_mle(f, lower, upper):
     return a, 1 / np.sqrt(info)
 
 
+def broken_pareto_mle(f, lower, upper):
+    """MLE of a two-segment power law on [lower, upper], continuous at the
+    break (smcdet.distributions.TruncatedBrokenPareto): slope alpha below the
+    break, alpha2 above. Returns (alpha, alpha2, break, log-likelihood).
+
+    The slope below the break is bounded away from 0 (0.01); a value at the
+    bound means the faint end is flat in log flux.
+    """
+    lf = np.log(f)
+
+    def mass(a, x0, x1):
+        return (x0**-a - x1**-a) / a
+
+    def nll(p):
+        a1, a2, lb = p
+        br = np.exp(lb)
+        c2 = (a2 - a1) * lb
+        z = mass(a1, lower, br) + np.exp(c2) * mass(a2, br, upper)
+        lp = np.where(lf < lb, -(a1 + 1) * lf, c2 - (a2 + 1) * lf) - np.log(z)
+        return -lp.sum()
+
+    best = None
+    bounds = [(0.01, 3.0), (0.01, 5.0), (np.log(lower * 2), np.log(upper / 2))]
+    for b0 in (5.0, 15.0, 40.0, 100.0, 300.0):
+        res = optimize.minimize(
+            nll, [0.1, 1.0, np.log(b0)], bounds=bounds, method="L-BFGS-B"
+        )
+        if best is None or res.fun < best.fun:
+            best = res
+    a1, a2, lb = best.x
+    return float(a1), float(a2), float(np.exp(lb)), float(-best.fun)
+
+
 def tile_counts(locs, mask, T):
     """Counts of stars per T x T tile, over tiles lying entirely in the mask.
     Tiles are aligned with the target's tile grid."""
@@ -148,7 +181,45 @@ def main():
         f"flux bounds = [{lower:.5f}, {upper:.2f}] nmgy (old [{old['flux_detection_threshold']:.5f}, {old['flux_upper']:.2f}])"
     )
 
+    a1, a2, brk, ll_broken = broken_pareto_mle(fluxes[sel], lower, upper)
+    lf = np.log(fluxes[sel])
+    ll_single = float(
+        (np.log(alpha) - np.log(lower**-alpha - upper**-alpha) - (alpha + 1) * lf).sum()
+    )
+    print(
+        f"two-segment power law: alpha {a1:.4f} below {brk:.1f} nmgy, {a2:.4f} above; "
+        f"log-likelihood {ll_broken:.1f} vs {ll_single:.1f} for the single power law"
+    )
+    print("P(flux > x): observed | single | two-segment")
+    from smcdet.distributions import TruncatedBrokenPareto, TruncatedPareto
+    import torch
+
+    single = TruncatedPareto(alpha, lower, upper)
+    broken = TruncatedBrokenPareto(a1, lower, upper, a2, brk)
+    xs = torch.linspace(np.log(lower), np.log(upper), 200001, dtype=torch.float64).exp()
+    cdf_s = torch.cumulative_trapezoid(single.log_prob(xs).exp(), xs)
+    tail = {}
+    for x in (1.0, 10.0, 100.0, 500.0, 1000.0):
+        obs = float((fluxes[sel] > x).mean())
+        s_ = 1 - float(cdf_s[torch.searchsorted(xs[1:], x)])
+        b_ = 1 - float(broken.cdf(torch.tensor(x)))
+        tail[x] = dict(observed=obs, single=s_, broken=b_)
+        print(f"  {x:7.1f}: {obs:.3f} | {s_:.3f} | {b_:.3f}")
+    print(
+        f"mean flux: observed {fluxes[sel].mean():.1f}, single "
+        f"{float(torch.trapezoid(xs * single.log_prob(xs).exp(), xs)):.1f}, two-segment "
+        f"{float(torch.trapezoid(xs * broken.log_prob(xs).exp(), xs)):.1f} nmgy"
+    )
+
     report = dict(
+        broken=dict(
+            flux_alpha=a1,
+            flux_alpha2=a2,
+            flux_break=brk,
+            loglik=ll_broken,
+            loglik_single=ll_single,
+            tail=tail,
+        ),
         fit_region_area=area,
         num_stars=n,
         mu=mu,
@@ -207,6 +278,10 @@ def main():
     os.makedirs(DATA, exist_ok=True)
     with open(os.path.join(DATA, "params.pkl"), "wb") as f:
         pickle.dump(params, f)
+    # the same parameters with the two-segment flux law (an alternative
+    # prior; params.pkl keeps the single power law)
+    with open(os.path.join(DATA, "params_broken.pkl"), "wb") as f:
+        pickle.dump(dict(params, flux_alpha=a1, flux_alpha2=a2, flux_break=brk), f)
     with open(os.path.join(DATA, "fit_prior.json"), "w") as f:
         json.dump(report, f, indent=2)
     print(f"\nwrote {DATA}/params.pkl and fit_prior.json")

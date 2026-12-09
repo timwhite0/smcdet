@@ -77,3 +77,70 @@ class TruncatedPareto(Distribution):
     def log_prob(self, value):
         assert (value >= self.lower).all() and (value <= self.upper).all()
         return self.logpdf_norm_const - (self.alpha + 1) * value.log()
+
+
+class TruncatedBrokenPareto(Distribution):
+    """Two-segment power law on [lower, upper], continuous at ``break_``:
+
+        p(x) proportional to x^(-alpha - 1)                       for x < break_
+                             break_^(alpha2 - alpha) x^(-alpha2 - 1)   for x >= break_
+
+    A single power law with slope alpha fitted to stellar fluxes over ten
+    magnitudes overstates the number of bright stars several times over; the
+    second slope lets the bright end fall off faster. Computations are in
+    float64 (alpha close to 0 makes the segment integrals differences of
+    nearly equal numbers).
+    """
+
+    def __init__(self, alpha, lower, upper, alpha2, break_):
+        if not lower < break_ < upper:
+            raise ValueError("the break must lie strictly inside (lower, upper)")
+        if alpha <= 0 or alpha2 <= 0:
+            raise ValueError("slopes must be positive")
+        f64 = torch.float64
+        self.alpha = torch.tensor(alpha, dtype=f64)
+        self.alpha2 = torch.tensor(alpha2, dtype=f64)
+        self.lower = torch.tensor(lower, dtype=f64)
+        self.upper = torch.tensor(upper, dtype=f64)
+        self.break_ = torch.tensor(break_, dtype=f64)
+        self.log_c2 = (self.alpha2 - self.alpha) * self.break_.log()
+        # unnormalized masses of the two segments
+        self.mass1 = (self.lower**-self.alpha - self.break_**-self.alpha) / self.alpha
+        self.mass2 = (
+            self.log_c2.exp()
+            * (self.break_**-self.alpha2 - self.upper**-self.alpha2)
+            / self.alpha2
+        )
+        self.logpdf_norm_const = -(self.mass1 + self.mass2).log()
+
+    def log_shape(self, value):
+        """Unnormalized log density (float64)."""
+        x = value.to(torch.float64).log()
+        return torch.where(
+            value < self.break_,
+            -(self.alpha + 1) * x,
+            self.log_c2 - (self.alpha2 + 1) * x,
+        )
+
+    def log_prob(self, value):
+        return (self.logpdf_norm_const + self.log_shape(value)).to(value.dtype)
+
+    def cdf(self, value):
+        x = value.to(torch.float64)
+        below = (self.lower**-self.alpha - x**-self.alpha) / self.alpha
+        above = (
+            self.mass1
+            + self.log_c2.exp()
+            * (self.break_**-self.alpha2 - x**-self.alpha2)
+            / self.alpha2
+        )
+        return torch.where(x < self.break_, below, above) / (self.mass1 + self.mass2)
+
+    def sample(self, shape=[]):
+        u = torch.rand(shape).to(torch.float64) * (self.mass1 + self.mass2)
+        first = u < self.mass1
+        x1 = (self.lower**-self.alpha - self.alpha * u) ** (-1 / self.alpha)
+        rest = (u - self.mass1).clamp(min=0) * self.alpha2 / self.log_c2.exp()
+        x2 = (self.break_**-self.alpha2 - rest) ** (-1 / self.alpha2)
+        x = torch.where(first, x1, x2).clamp(min=self.lower, max=self.upper)
+        return x.to(torch.get_default_dtype())

@@ -538,8 +538,8 @@ class TemperedSMC(object):
                 - _truncnorm_logpdf(lfp, lf, sf, llo, lhi)
                 + lfp
             )
-        # uniform location prior within the cell cancels; Pareto flux prior:
-        log_ratio = -(self.prior.flux_alpha + 1) * (fp.log() - fj.log()) + log_q_ratio
+        # uniform location prior within the cell cancels; flux prior ratio:
+        log_ratio = self.prior.flux_log_ratio(fp, fj) + log_q_ratio
         if on is not None:
             # the random walk leaves "off" slots unchanged (an identity move);
             # from "on" slots it stays on, where the on-probability cancels

@@ -2,7 +2,7 @@
 import torch
 from torch.distributions import Normal, Pareto, Uniform
 
-from smcdet.distributions import TruncatedPareto
+from smcdet.distributions import TruncatedBrokenPareto, TruncatedPareto
 
 
 class PointProcessPrior(object):
@@ -149,6 +149,7 @@ class CellPrior(object):
     Slot k of batch element b has a location uniform on the box
     [low[b, k], high[b, k]) and an independent flux. By default every slot is
     a source with a TruncatedPareto(flux_alpha, flux_lower, flux_upper) flux
+    (or, with ``flux_alpha2`` and ``flux_break``, a TruncatedBrokenPareto flux)
     (a fixed number of sources). With ``on_prob``, the flux prior is
     spike-and-slab: with probability on_prob[b, k] the slot is "on" and its
     flux is TruncatedPareto, otherwise its flux is exactly 0 (no source), so
@@ -160,13 +161,33 @@ class CellPrior(object):
         on_prob: optional [B, d] per-slot probabilities of being on
     """
 
-    def __init__(self, low, high, flux_alpha, flux_lower, flux_upper, on_prob=None):
+    def __init__(
+        self,
+        low,
+        high,
+        flux_alpha,
+        flux_lower,
+        flux_upper,
+        on_prob=None,
+        flux_alpha2=None,
+        flux_break=None,
+    ):
         self.low = low.float()
         self.high = high.float()
         self.flux_alpha = flux_alpha
         self.flux_lower = flux_lower
         self.flux_upper = flux_upper
-        self.flux_prior = TruncatedPareto(flux_alpha, flux_lower, flux_upper)
+        if (flux_alpha2 is None) != (flux_break is None):
+            raise ValueError("give both flux_alpha2 and flux_break, or neither")
+        self.broken = flux_break is not None
+        if self.broken:
+            # two-segment power law: slope flux_alpha below flux_break,
+            # flux_alpha2 above
+            self.flux_prior = TruncatedBrokenPareto(
+                flux_alpha, flux_lower, flux_upper, flux_alpha2, flux_break
+            )
+        else:
+            self.flux_prior = TruncatedPareto(flux_alpha, flux_lower, flux_upper)
         self.log_area = (self.high - self.low).prod(-1).log().sum(-1)  # [B]
         if on_prob is not None:
             on_prob = on_prob.float()
@@ -187,6 +208,13 @@ class CellPrior(object):
     @property
     def spike_and_slab(self):
         return self.on_prob is not None
+
+    def flux_log_ratio(self, new, old):
+        """log p(new) - log p(old) under the flux prior of an "on" source."""
+        if self.broken:
+            d = self.flux_prior.log_shape(new) - self.flux_prior.log_shape(old)
+            return d.to(new.dtype)
+        return -(self.flux_alpha + 1) * (new.log() - old.log())
 
     def sample_slot(self, j, num_catalogs):
         """Draw slot j's location and flux from its prior: [B, N, 2], [B, N]."""
@@ -223,7 +251,10 @@ class CellPrior(object):
         ).all(-1)
         in_flux = (fluxes >= self.flux_lower) & (fluxes <= self.flux_upper)
         f = fluxes.clamp(min=self.flux_lower, max=self.flux_upper)
-        lp = self.flux_prior.logpdf_norm_const - (self.flux_alpha + 1) * f.log()
+        if self.broken:
+            lp = self.flux_prior.log_prob(f)
+        else:
+            lp = self.flux_prior.logpdf_norm_const - (self.flux_alpha + 1) * f.log()
         if self.on_prob is not None:
             q = self.on_prob.unsqueeze(1)
             off = fluxes == 0
