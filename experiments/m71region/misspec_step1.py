@@ -72,7 +72,7 @@ def block_bootstrap(blk, stat, reps=500, seed=0):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    S = mc.load()
+    S = mc.load(uncatalogued=False)  # this script finds them
     cat = S["cat"]
     n = len(cat["V"])
     V, VI, locs = cat["V"], cat["VI"], cat["locs"]
@@ -131,6 +131,19 @@ def main():
     )  # fmt: skip
     L = report["colour_law"]
     print(f"r_SDSS - V = {L['intercept']:.4f} ({L['intercept_se']:.4f}) + {L['slope']:.4f} ({L['slope_se']:.4f}) (V - I); n = {L['n']}, V-I {L['colour_range'][0]:.2f}..{L['colour_range'][1]:.2f}; at V-I = 1: {L['at_1']:+.4f} ({L['at_1_se']:.4f}); at 2: {L['at_2']:+.4f} ({L['at_2_se']:.4f}); the old flux scale assumed {L['old_constant']:+.3f} for every star")  # fmt: skip
+
+    # scatter of the conversion itself: what is left of the residual scatter of
+    # bright stars after removing their measurement noise (instrument noise
+    # only, so this is an upper bound on the truth's own error)
+    res = dm - np.polyval(c_all, col)
+    br = V[sel] < 19
+    meas = float(np.median(semag[sel][br] ** 2))
+    L["intrinsic_sd"] = float(np.sqrt(max(mad(res[br]) ** 2 - meas, 0.0)))
+    L["bright_n"], L["bright_sd"], L["bright_meas_sd"] = int(br.sum()), float(mad(res[br])), float(np.sqrt(meas))  # fmt: skip
+    print(f"stars with V < 19 (n = {br.sum()}): robust sd about the law {mad(res[br]):.4f} mag, median measurement sd {np.sqrt(meas):.4f}, so conversion scatter <= {L['intrinsic_sd']:.4f} mag")  # fmt: skip
+    with open(os.path.join(HERE, "data", "colour_law.json"), "w") as f:
+        json.dump(dict(intercept=L["intercept"], slope=L["slope"], cap=1.7, intrinsic_sd=L["intrinsic_sd"],
+                       colour_range=L["colour_range"], psf="SDSS pipeline PSF, unit sum over its 51 x 51 image"), f, indent=1)  # fmt: skip
 
     def law_mag(v, vi):
         return v + L["intercept"] + L["slope"] * vi
@@ -214,8 +227,12 @@ def main():
         ap = (np.hypot(Y + 0.5 - cy, X_ + 0.5 - cx) <= 6) & okb
         f = D[Y[ap], X_[ap]].sum() * F["calib"][int(cx)]
         dn = np.hypot(locs[:, 0] - cy, locs[:, 1] - cx)
-        if dn.min() > 3 and np.hypot(sat_locs[:, 0] - cy, sat_locs[:, 1] - cx).min() > 40 and f > 0:  # fmt: skip
-            extra.append(dict(loc=[float(cy), float(cx)], mag=float(22.5 - 2.5 * np.log10(f))))  # fmt: skip
+        # a source of its own: no catalog star brighter than V = 24 within 3
+        # px, and not the residue of a bright neighbour's PSF (its light is
+        # more than 5% of the catalog light within 6 px)
+        lone = dn[valid & (V < 24)].min() > 3 and f > 0.05 * pred[dn < 6].sum()
+        if lone and np.hypot(sat_locs[:, 0] - cy, sat_locs[:, 1] - cx).min() > 40 and f > 0:  # fmt: skip
+            extra.append(dict(loc=[float(cy), float(cx)], mag=float(22.5 - 2.5 * np.log10(f)), flux=float(f)))  # fmt: skip
     extra.sort(key=lambda e: e["mag"])
     sel2 = valid & (V >= 14.5) & (V < 19) & ~T["saturated"][:n] & (cover > 0.97) & (nearest > 2.5) & (contam < 1)  # fmt: skip
     ratio = o2["flux"][:n][sel2] / pred[sel2]
@@ -230,8 +247,11 @@ def main():
         area=area,
     )
     Cn = report["completeness"]
-    print(f"compact light with no catalog star within 3 px (and > 40 px from saturated stars): {len(extra)} blobs, {Cn['n_brighter_than_22']} brighter than mag 22 (brightest: {[round(e['mag'], 1) for e in extra[:6]]}); bright catalog stars with no light: {Cn['bright_catalog_stars_without_light']} of {Cn['bright_catalog_stars_checked']}")  # fmt: skip
+    print(f"compact light with no catalog star (V < 24) within 3 px that is not a bright neighbour's residue (and > 40 px from saturated stars): {len(extra)} blobs, {Cn['n_brighter_than_22']} brighter than mag 22 (brightest: {[round(e['mag'], 1) for e in extra[:6]]}); bright catalog stars with no light: {Cn['bright_catalog_stars_without_light']} of {Cn['bright_catalog_stars_checked']}")  # fmt: skip
 
+    # sources bright enough to matter are added to the star list of later steps
+    with open(os.path.join(HERE, "data", "uncatalogued.json"), "w") as f:
+        json.dump([e for e in extra if e["mag"] < 21], f, indent=1)
     with open(os.path.join(OUT, "step1.json"), "w") as f:
         json.dump(report, f, indent=1)
     with open(os.path.join(OUT, "step1.pkl"), "wb") as f:

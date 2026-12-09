@@ -108,3 +108,96 @@ def test_tied_group_scales_recovered(sim):
     counts = sim["image"](sim["locs"], sim["flux"] * scale[group], 2)
     o = fit(sim, counts, sim["locs"], free=np.zeros(sim["n"], bool), tied=group)
     assert np.all(np.abs(o["scale"][:2] - scale) < 0.03)
+
+
+# ---- pixel-model fitting (pixfit.py) and the truth conversion (truth.py)
+import pixfit as pf  # noqa: E402
+import truth  # noqa: E402
+
+
+def test_spline_core_matches_psf_image_and_its_design():
+    kl = sdss.KLPsf()
+    img = kl.at(1000, 1800)
+    sc = pf.SplineCore.from_image(img, 12)
+    assert np.abs(pf.psf_patch(sc, None, 12) - img[13:38, 13:38]).max() < 1e-4
+    rng = np.random.default_rng(0)
+    locs = np.column_stack([rng.uniform(5, 55, 6), rng.uniform(5, 65, 6)])
+    fl = rng.uniform(1, 5, 6)
+    pix_index = np.arange(60 * 70).reshape(60, 70)
+    D = pf.core_design(pix_index, locs, fl, 12)
+    A = ph.design(sc, locs, pix_index, np.ones(70))
+    assert np.abs(D @ sc.coef.ravel() - A @ fl).max() < 1e-12
+
+
+def test_radial_columns_match_the_profile():
+    rng = np.random.default_rng(1)
+    pr, pc = np.nonzero(np.ones((60, 70), bool))
+    locs = np.column_stack([rng.uniform(5, 55, 6), rng.uniform(5, 65, 6)])
+    fl = rng.uniform(1, 5, 6)
+    w = np.exp(-np.arange(len(pf.KNOTS) - 1) / 3.0) * 1e-5
+    direct = sum(f * pf.wing_value(w, np.hypot(pr + 0.5 - r, pc + 0.5 - c)) for (r, c), f in zip(locs, fl))  # fmt: skip
+    assert np.abs(pf.radial_columns(pr, pc, locs, fl) @ w - direct).max() < 1e-12
+    centred = np.floor(locs) + 0.5  # the grid path rounds positions to pixel centres
+    a = pf.radial_columns(pr, pc, centred, fl)
+    b = pf.radial_columns(pr, pc, centred, fl, exact=np.zeros(6, bool))
+    assert np.abs(a - b).max() < 1e-9 * np.abs(a).max()
+
+
+def test_noise_parameters_recovered():
+    rng = np.random.default_rng(2)
+    n = 100000
+    star = 10 ** rng.uniform(0, 4, n)
+    rate = star + 100
+    v = pf.variance(rate, star, GAIN, DARK, 3.0, 0.04)
+    f = pf.fit_noise(rng.standard_normal(n) * np.sqrt(v), rate, star, GAIN, DARK, "floor+prop")  # fmt: skip
+    assert abs(f["s0"] - 3.0) < 0.15 and abs(f["c"] - 0.04) < 0.002
+    f = pf.fit_noise(rng.standard_t(5, n) * np.sqrt(v), rate, star, GAIN, DARK, "t")
+    assert abs(f["c"] - 0.04) < 0.003 and 4.3 < f["nu"] < 5.8
+
+
+def test_empirical_psf_recovered_on_a_simulated_image():
+    """An image simulated with a distorted PSF plus a wing: starting from the
+    undistorted PSF and catalog positions with errors, the alternating fit
+    must recover the PSF, the fluxes and the background."""
+    rng = np.random.default_rng(0)
+    R_ = C_ = 200
+    base = sdss.KLPsf().at(1000, 1800)
+    yy, xx = np.mgrid[-25:26, -25:26]
+    dist = base * (1 + 0.5 * xx * yy / (1 + xx**2 + yy**2))
+    w_true = 40e-6 * (pf.KNOTS[1:] / 9.0) ** -2.5
+    ct = pf.SplineCore.from_image(dist, 9)
+    tot = pf.psf_patch(ct, w_true, 16).sum()
+    ct, w_true = pf.SplineCore(ct.coef / tot), w_true / tot
+    n = 300
+    locs = np.column_stack([rng.uniform(-20, R_ + 20, n), rng.uniform(-20, C_ + 20, n)])
+    flux = 10 ** rng.uniform(-0.3, 3.2, n)
+    pix = np.ones((R_, C_), bool)
+    pr, pc = np.nonzero(pix)
+    calib = np.full(C_, 1 / 204.5)
+    star = ph.design(ct, locs, np.arange(R_ * C_).reshape(R_, C_), calib) @ flux
+    star = star + pf.radial_columns(pr, pc, locs, flux * 204.5) @ w_true
+    sky = np.full((R_, C_), 104.0)
+    rate = star.reshape(R_, C_) + sky + 7.0
+    counts = rate + rng.standard_normal((R_, C_)) * np.sqrt(rate / GAIN + DARK)
+    S = dict(F=dict(counts=counts, sky=sky, calib=calib, gain=GAIN, dark_variance=DARK))
+    T = dict(locs=locs + rng.normal(0, 0.04, (n, 2)), guess=flux * np.exp(rng.normal(0, 0.1, n)), saturated=np.zeros(n, bool))  # fmt: skip
+    tied, free, shift = np.where(flux < 2, 0, -1), flux >= 2, flux > 50
+    core0 = pf.SplineCore.from_image(base, 9)
+    core, w, l2 = pf.fit_empirical(S, T, core0, pix, free, tied, shift, rounds=3, log=lambda *a: None)  # fmt: skip
+    pt, pe, p0 = (pf.psf_patch(c, ww, 16) for c, ww in ((ct, w_true), (core, w), (core0, None)))  # fmt: skip
+    assert np.abs(p0 - pt).max() / pt.max() > 0.05  # the start is far off
+    assert np.abs(pe - pt).max() / pt.max() < 0.01
+    o = pf.fit_fluxes(S, T, core, w, pix, free, tied, locs=l2)
+    s = free & (flux > 20) & (np.abs(locs - R_ / 2) < R_ / 2 - 30).all(1)
+    assert abs(np.median(o["flux"][s] / flux[s]) - 1) < 0.005
+    assert abs(o["block_bg"][0] - 7.0) < 0.5
+
+
+def test_truth_conversion_versions():
+    L = dict(intercept=0.35, slope=-0.4, cap=1.7, colour_range=[0.46, 2.35], intrinsic_sd=0.035)  # fmt: skip
+    V, VI = np.full(4, 20.0), np.array([0.2, 1.0, 2.0, 3.0])
+    a, b = truth.r_mag(V, VI, "law", L), truth.r_mag(V, VI, "capped", L)
+    assert np.allclose(a, 20 + 0.35 - 0.4 * np.array([0.46, 1.0, 2.0, 2.35]))
+    assert np.allclose(b, 20 + 0.35 - 0.4 * np.array([0.46, 1.0, 1.7, 1.7]))
+    with pytest.raises(ValueError):
+        truth.r_mag(V, VI, "other", L)

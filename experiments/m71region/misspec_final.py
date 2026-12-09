@@ -1,0 +1,135 @@
+#!/usr/bin/env python
+"""Misspecification study, end of step B: the chosen pixel model, refitted
+on all pixels outside the target, and the truth conversion under it.
+
+Chosen in misspec_stepB.py by held-out pixel log-likelihood: an empirical PSF
+(cubic B-spline core, radial wings) and Gaussian noise with variance
+rate / gain + dark + (c x star light)^2.
+
+Flux convention: a star's flux is its light within the (2 x 16 + 1)^2 pixels
+around it (the sampler's PSF patch sums to one); light farther out is "wing"
+light. The conversion from the catalog's V to this flux is re-measured here,
+since the convention differs from the pipeline PSF's used in step 1.
+
+Writes data/pixel_model.pkl, data/colour_law.json, results/misspec/final.json.
+"""
+
+import json
+import os
+import pickle
+import sys
+
+import numpy as np
+from scipy import ndimage, spatial
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+import misspec_common as mc  # noqa: E402
+import misspec_stepB as B  # noqa: E402
+import photometry as ph  # noqa: E402
+import pixfit as pf  # noqa: E402
+from misspec_step1 import block_bootstrap, mad, robust_poly  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "results", "misspec")
+RADIUS = 16
+
+
+def main():
+    S, T, tied, free, shift = B.setup()
+    F = S["F"]
+    g, dv = F["gain"], F["dark_variance"]
+    n = len(S["cat"]["V"])
+    V, VI = S["cat"]["V"], S["cat"]["VI"]
+    rep = {}
+    B.log("empirical PSF on all pixels outside the target")
+    core0 = pf.SplineCore.from_image(ph.KLPsfRenderer().kl.at(1000, 1800), 9)
+    core, w, locs = pf.fit_empirical(
+        S, T, core0, S["pix"], free, tied, shift, log=B.log
+    )
+
+    # noise: held-out residuals (pixel parities) over all blocks
+    Tm = dict(T, locs=locs)
+    hv = B.heldout(S, Tm, tied, free, None, core, w, None, np.ones_like(S["pix"]))
+    noise = pf.fit_noise(hv["d"], hv["rate"], hv["star"], g, dv, "prop")
+    z = hv["d"] / np.sqrt(pf.variance(hv["rate"], hv["star"], g, dv, 0.0, noise["c"]))
+    rep["noise"] = dict(c=noise["c"], z_robust_sd=float(mad(z)), z_sd=float(z.std()), over3=float((np.abs(z) > 3).mean()), over5=float((np.abs(z) > 5).mean()))  # fmt: skip
+    B.log(f"noise: c = {noise['c']:.4f}; held-out standardised residuals: robust sd {mad(z):.3f}, sd {z.std():.3f}, |z|>3 {np.mean(np.abs(z) > 3):.4f}, |z|>5 {np.mean(np.abs(z) > 5):.5f}")  # fmt: skip
+
+    # final fit: fluxes for the conversion, background, per-block check
+    nz = (0.0, noise["c"])
+    o = pf.fit_fluxes(S, Tm, core, w, S["pix"], free, tied, noise=nz)
+    ob = pf.fit_fluxes(
+        S, Tm, core, w, S["pix"], free, tied, noise=nz, bg_blocks=S["block"]
+    )
+    pr, pc = o["pix"]
+    ub, inv = np.unique(S["block"][pr, pc], return_inverse=True)
+    npx = np.bincount(inv)
+    use = npx > 800
+    bgb = ob["block_bg"][use]
+    star_b = np.array([ob["star"][inv == q].mean() for q in range(len(ub))])[use]
+    slope = np.polyfit(star_b, bgb, 1, w=np.sqrt(npx[use]))
+    rep["background"] = dict(offset=float(o["block_bg"][0]), block_sd=float(np.sqrt(np.average((bgb - np.average(bgb, weights=npx[use])) ** 2, weights=npx[use]))),
+                             block_range=[float(bgb.min()), float(bgb.max())], slope_on_star_light=float(slope[0]), blocks=int(use.sum()))  # fmt: skip
+    B.log(f"background: {o['block_bg'][0]:+.2f} counts relative to the pipeline's sky; per 64-px block: sd {rep['background']['block_sd']:.2f}, range {bgb.min():+.1f}..{bgb.max():+.1f}, slope on star light {slope[0]:+.4f} ({use.sum()} blocks)")  # fmt: skip
+
+    # the conversion V -> r under this PSF (same selection as step 1)
+    flux, cat_locs = o["flux"][:n], S["cat"]["locs"]
+    se = mc.flux_se(o)[:n]
+    cover = np.asarray(o["A"].multiply(F["calib"][pc][:, None]).sum(0)).ravel()[:n]
+    valid = (V < 99) & (S["cat"]["I"] < 99)
+    fV = np.where(valid, 10 ** ((22.5 - np.minimum(V, 40)) / 2.5), 0.0)
+    tree = spatial.cKDTree(cat_locs)
+    base = np.nonzero(valid & (V >= 14.5) & (V < 21) & ~T["saturated"][:n] & (cover > 0.9) & o["free"][:n] & (flux > 0))[0]  # fmt: skip
+    keep = []
+    for k in base:
+        nb = [j for j in tree.query_ball_point(cat_locs[k], 5.0) if j != k]
+        if fV[nb].sum() < 0.3 * fV[k] and (not nb or np.hypot(*(cat_locs[nb] - cat_locs[k]).T).min() > 1.5):  # fmt: skip
+            keep.append(k)
+    sel = np.array(keep)
+    semag = 1.0857 * se[sel] / flux[sel]
+    sel, semag = sel[semag < 0.05], semag[semag < 0.05]
+    dm, col = 22.5 - 2.5 * np.log10(flux[sel]) - V[sel], VI[sel]
+    c, s, _ = robust_poly(col, dm, 1)
+    blk = S["block"][np.floor(cat_locs[sel, 0]).astype(int), np.floor(cat_locs[sel, 1]).astype(int)]  # fmt: skip
+    bs = block_bootstrap(blk, lambda idx: robust_poly(col[idx], dm[idx], 1)[0])
+    res = dm - np.polyval(c, col)
+    br = V[sel] < 19
+    intrinsic = float(np.sqrt(max(mad(res[br]) ** 2 - np.median(semag[br] ** 2), 0.0)))
+    with open(os.path.join(HERE, "data", "colour_law.json")) as f:
+        old = json.load(f)
+    law = dict(intercept=float(c[1]), slope=float(c[0]), cap=1.7, intrinsic_sd=intrinsic, colour_range=[float(col.min()), float(col.max())],
+               psf="empirical PSF, unit sum over the 33 x 33 pixels around the star", n=int(len(sel)),
+               intercept_se=float(bs[:, 1].std()), slope_se=float(bs[:, 0].std()), at_1=float(np.polyval(c, 1.0)), at_1_se=float(np.polyval(bs.T, 1.0).std()))  # fmt: skip
+    rep["colour_law"] = law
+    rep["colour_law_step1"] = old
+    B.log(f"r - V = {law['intercept']:.4f} ({law['intercept_se']:.4f}) + {law['slope']:.4f} ({law['slope_se']:.4f}) (V - I), n = {law['n']}; at V - I = 1: {law['at_1']:+.4f} ({law['at_1_se']:.4f}); scatter of bright stars {mad(res[br]):.4f}, conversion scatter <= {intrinsic:.4f} mag. Under the pipeline PSF (step 1): {old['intercept']:.4f} + {old['slope']:.4f} (V - I)")  # fmt: skip
+    with open(os.path.join(HERE, "data", "colour_law.json"), "w") as f:
+        json.dump(law, f, indent=1)
+
+    # the PSF as one spline over the patch, and the wing beyond it
+    patch = pf.psf_patch(core, w, RADIUS + 4)
+    table = ndimage.spline_filter(patch, order=3, mode="mirror")
+    whole = pf.SplineCore(table)
+    chk = max(np.abs(pf.psf_patch(whole, None, RADIUS, p) - pf.psf_patch(core, w, RADIUS, p)).max() for p in ((0.5, 0.5), (0.2, 0.9), (0.99, 0.01)))  # fmt: skip
+    encl = {r: float(patch[np.hypot(*(np.mgrid[-RADIUS - 4 : RADIUS + 5, -RADIUS - 4 : RADIUS + 5])) <= r].sum()) for r in (2, 3, 4, 6, 8, 12, 16)}  # fmt: skip
+    rr = np.arange(0, 170.0)
+    far = float((2 * np.pi * rr * pf.wing_value(w, rr))[rr > RADIUS].sum())
+    rep["psf"] = dict(peak=float(patch.max()), patch_sum=float(pf.psf_patch(core, w, RADIUS).sum()), enclosed=encl, light_beyond_16=far, single_spline_error=float(chk / patch.max()))  # fmt: skip
+    B.log(f"PSF: peak {patch.max():.4f}; enclosed flux {encl}; light beyond 16 px: {100 * far:.1f}% of the flux; one spline for core + wing reproduces it to {100 * chk / patch.max():.3f}% of the peak")  # fmt: skip
+    model = dict(
+        psf_table=table, psf_radius=RADIUS, core_coef=core.coef, wing_knots=pf.KNOTS, wing=w,
+        gain=g, dark_variance=dv, noise_c=noise["c"], counts_per_nmgy=float(1 / np.median(F["calib"])),
+        background_offset=float(o["block_bg"][0]), astrometry=json.load(open(os.path.join(OUT, "step1.json")))["astrometry"],
+        sat_default=pf.SAT_DEFAULT, colour_law=law,
+    )  # fmt: skip
+    with open(os.path.join(HERE, "data", "pixel_model.pkl"), "wb") as f:
+        pickle.dump(model, f)
+    with open(os.path.join(OUT, "final.json"), "w") as f:
+        json.dump(rep, f, indent=1)
+    B.log("done")
+
+
+if __name__ == "__main__":
+    main()
