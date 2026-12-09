@@ -288,6 +288,7 @@ def image_metrics(o, gen, num_match=50):
     starts = dict(zip(cats.tolist(), (counts.cumsum(0) - counts).tolist()))
     sizes_ = dict(zip(cats.tolist(), counts.tolist()))
     pick = torch.randperm(P, generator=gen)[:num_match].tolist()
+    per_cat = {k: [] for k in ("et", "em", "tm")}  # per catalog, for intervals
     for c in pick:
         rows = order[starts[c] : starts[c] + sizes_[c]] if c in starts else order[:0]
         el, emg = o["locs"][rows], em[rows]
@@ -297,6 +298,11 @@ def image_metrics(o, gen, num_match=50):
         tot["em"] += hist(emg[ein & b], MAG_EDGES)
         tot["tt"] += hist(tmag[tm], MAG_EDGES)
         tot["tm"] += hist(tmag[tm & a], MAG_EDGES)
+        per_cat["et"].append(hist(emg[ein], MAG_EDGES))
+        per_cat["em"].append(hist(emg[ein & b], MAG_EDGES))
+        per_cat["tm"].append(hist(tmag[tm & a], MAG_EDGES))
+    for k, v in per_cat.items():
+        out["clf_" + k] = torch.stack(v)  # [catalogs, bins]
     for k, v in tot.items():
         out["match_" + k] = v / len(pick)
     return out
@@ -352,6 +358,12 @@ def summarize(per_image, gen):
     S["f1"] = 2 * p * r / (p + r)
     S["conf8"] = stack("conf8").sum(0)
     S["match_sums"] = {k: stack("match_" + k).sum(0) for k in ("et", "em", "tt", "tm")}
+    # draws of the totals over images: catalogs are independent across images,
+    # so adding the k-th picked catalog of every image gives one joint draw
+    n = min(len(x["clf_et"]) for x in per_image)
+    S["clf"] = {
+        k: sum(x["clf_" + k][:n] for x in per_image) for k in ("et", "em", "tm")
+    }
     S["precision_all"] = ratio(stack("match_em").sum(1), stack("match_et").sum(1), gen)
     S["recall_all"] = ratio(stack("match_tm").sum(1), stack("match_tt").sum(1), gen)
     return S
@@ -624,6 +636,44 @@ def paper_figure(config, S, path):
     plt.close(fig)
 
 
+def clf_figure(config, S, path):
+    """Sources by magnitude bin as in the manuscript: all sources (left) and
+    matched sources (right), truth against the posterior median with a 90%
+    credible interval over posterior catalogs."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, accent = "#33373d", "#2f6fb0"
+    xs = torch.arange(len(MAG_EDGES) - 1).double()
+    labels = [f"{a:g}-{b:g}" for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
+    q = torch.tensor([0.05, 0.5, 0.95], dtype=torch.float64)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.4))
+    panels = (
+        ("number of sources", S["mag_true"], S["clf"]["et"], "true catalog"),
+        ("number of matched sources", None, S["clf"]["em"], "true sources matched (median)"),
+    )  # fmt: skip
+    for ax, (ylabel, truth, draws, tlabel) in zip(axes, panels):
+        if truth is None:
+            truth = S["clf"]["tm"].quantile(0.5, dim=0)
+        lo, med, hi = draws.quantile(q, dim=0)
+        ax.plot(xs.numpy(), truth.numpy(), color=ink, marker="v", ms=6, lw=1.5, label=tlabel)  # fmt: skip
+        ax.errorbar(xs.numpy(), med.numpy(), yerr=torch.stack([med - lo, hi - med]).numpy(), color=accent, marker="o", ms=5, lw=1.5, capsize=3, label="posterior: median and 90% interval")  # fmt: skip
+        ax.set_xticks(xs.numpy(), labels, fontsize=8)
+        ax.set_xlabel("r-band magnitude (dimmer to the right)", fontsize=9)
+        ax.set_ylabel(ylabel, fontsize=9)
+        ax.set_ylim(bottom=0)
+        ax.tick_params(colors=ink, labelsize=8)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        ax.legend(fontsize=8, frameon=False)
+    fig.suptitle(f"{config}: {S['num_images']} images, {len(S['clf']['et'])} posterior catalogs", fontsize=11, color=ink)  # fmt: skip
+    fig.tight_layout()
+    fig.savefig(path, dpi=130)
+    plt.close(fig)
+
+
 def detection_map(o, path, num_catalogs=300):
     import matplotlib
 
@@ -770,6 +820,7 @@ def main():
         name = config + (f"_{args.name}" if args.name else "")
         figure(config, S, os.path.join(figs, f"study_{name}.png"))
         paper_figure(config, S, os.path.join(figs, f"paper_{name}.png"))
+        clf_figure(config, S, os.path.join(figs, f"clf_{name}.png"))
         for o in runs[: args.maps]:
             detection_map(o, os.path.join(figs, f"map_{name}_{o['index']}.png"))
     if args.compare:
