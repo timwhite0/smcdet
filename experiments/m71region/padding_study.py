@@ -17,6 +17,12 @@ new images drawn from the 40-slot prior (s40_syn_<k>; the slot prior reaches
 each configuration next to its 80-slot result from the padding study, which
 is on different images (unpaired).
 
+Final evaluation (--study final): the chosen configuration (S40_t16_i4_l8) on
+32 held-out images from the same 40-slot prior (final_syn_<k>, seeds
+3000-3031). `watch` scores each run as it finishes and redraws the manuscript
+figures (results/figures/final_syn/ms_<config>_*.png, a detection map per
+image) and results/misspec/final/status.md, until every image is in.
+
 All region measures use 8x8 regions (the only size inside one tile for both
 tile sizes). Standard errors are bootstrap over images, with the same
 resampled images for every configuration, so differences are paired.
@@ -76,6 +82,14 @@ def use(study):
         OUT = os.path.join(HERE, "results", "misspec", "slots")
         FIGS = os.path.join(HERE, "results", "figures", "slots")
         CONFIGS, CURRENT, REFERENCE = SLOT_CONFIGS, None, "S40_t16_i4_l8"
+    if study == "final":
+        global IMAGES, MAPS
+        STUDY, PREFIX = "final", "final_syn"
+        OUT = os.path.join(HERE, "results", "misspec", "final")
+        FIGS = os.path.join(HERE, "results", "figures", "final_syn")
+        CONFIGS, CURRENT, REFERENCE = ["S40_t16_i4_l8"], None, "S40_t16_i4_l8"
+        IMAGES = list(range(32))
+        MAPS = tuple(IMAGES)
 
 
 def label(c):
@@ -131,11 +145,14 @@ def scalars(o, m):
     return out
 
 
-def score(config):
+def score(config, redraw=True):
+    """Score the finished runs that are not in the cache yet; with redraw
+    False the summary and figures are only redone if a run was added."""
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(FIGS, exist_ok=True)
     cache = os.path.join(OUT, f"metrics_{config}.pt")
     done = torch.load(cache, weights_only=False) if os.path.exists(cache) else {}
+    before = len(done)
     for k in IMAGES:
         if k in done:
             continue
@@ -149,7 +166,7 @@ def score(config):
             ev.detection_map(o, os.path.join(FIGS, f"map_{config}_{PREFIX}_{k}.png"))
         torch.save(done, cache + ".tmp")
         os.replace(cache + ".tmp", cache)
-    if done:
+    if done and (redraw or len(done) > before):
         gen = torch.Generator().manual_seed(0)
         S = ev.summarize([done[k]["metrics"] for k in sorted(done)], gen)
         torch.save(S, os.path.join(OUT, f"summary_{config}.pt"))
@@ -159,7 +176,30 @@ def score(config):
     return done
 
 
-def table():
+def watch(config, interval=30.0, once=False):
+    """Score runs as they finish; after each new one redraw the figures and
+    rewrite status.md (the table of the images scored so far)."""
+    import shutil
+    import time
+
+    n = -1
+    while True:
+        done = score(config, redraw=False)
+        if len(done) > n and done:
+            n = len(done)
+            table(figure=False)
+            status = os.path.join(OUT, "status.md")
+            shutil.copyfile(os.path.join(OUT, f"table_{n}.md"), status + ".tmp")
+            with open(status + ".tmp", "a") as f:
+                f.write(f"\n{n} of {len(IMAGES)} images scored: {sorted(done)}; updated {time.strftime('%H:%M:%S')}\n")  # fmt: skip
+            os.replace(status + ".tmp", status)
+            print(f"--- {n} of {len(IMAGES)} images scored at {time.strftime('%H:%M:%S')}", flush=True)  # fmt: skip
+        if once or n >= len(IMAGES):
+            return done
+        time.sleep(interval)
+
+
+def table(figure=True):
     per = {}
     every = ([CURRENT] if CURRENT else []) + CONFIGS
     for c in every:
@@ -215,7 +255,7 @@ def table():
 
     # --- selection rule
     cand = [c for c in names if c != CURRENT]
-    title = "Padding study" if STUDY == "padding" else "Slot study (40 slots per 16x16 core, images from the 40-slot prior)"  # fmt: skip
+    title = {"padding": "Padding study", "slots": "Slot study (40 slots per 16x16 core, images from the 40-slot prior)", "final": "Final evaluation (held-out images from the 40-slot prior)"}[STUDY]  # fmt: skip
     step1 = [c for c in cand if all(abs(es(c, k)[0]) <= 2 * es(c, k)[1] for k in ("bias_edge", "bias_interior"))]  # fmt: skip
     step2 = []
     for c in step1:
@@ -318,6 +358,8 @@ def table():
     extra = {"vs_80_slots": slot_cmp} if STUDY == "slots" else {}
     json.dump({c: {k: es(c, k) for k in keys} for c in names} | {"images": images, "step1": step1, "step2": step2, "pick": pick} | extra, open(os.path.join(OUT, f"table_{n}.json"), "w"), indent=1)  # fmt: skip
 
+    if not figure:
+        return
     # --- comparison figure: one row per configuration, one panel per measure
     import matplotlib
 
@@ -346,15 +388,17 @@ def table():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["score", "table"])
+    ap.add_argument("what", choices=["score", "table", "watch"])
     ap.add_argument("configs", nargs="*")
-    ap.add_argument("--study", choices=["padding", "slots"], default="padding")
+    ap.add_argument("--study", choices=["padding", "slots", "final"], default="padding")
     args = ap.parse_args()
     use(args.study)
     torch.set_num_threads(4)
     if args.what == "score":
         for c in args.configs or ([CURRENT] if CURRENT else []) + CONFIGS:
             score(c)
+    elif args.what == "watch":
+        watch((args.configs or CONFIGS)[0])
     else:
         table()
 

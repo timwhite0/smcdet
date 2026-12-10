@@ -1,0 +1,75 @@
+#!/usr/bin/env python
+"""Final evaluation of the chosen configuration (study.CONFIGS[CONFIG]):
+32 held-out synthetic images and the two real development regions.
+
+    final_eval.py generate                 the images final_syn_<k> (seeds 3000 + k),
+                                           from the 40-slot prior out to 12 pixels
+    final_eval.py launch --gpus A B C D [--dev-gpus E F]
+                                           misspec_run.py on the images, image k on
+                                           GPU k mod 4 so they finish in order, and
+                                           on the development regions
+
+Scoring: `padding_study.py watch --study final` (figures and status.md, redone
+as the runs finish) and `real_eval.py` for the development regions.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+
+import torch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import regions_data as rd  # noqa: E402
+from common import load_params  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = "S40_t16_i4_l8"
+NUM, SEED0, SHAPE = 32, 3000, (64, 64)
+SLOT_DENSITY, LATENT_PAD = 10 / 64, 12
+DEV = ("new_real_dense", "new_real_sparse")
+
+
+def generate():
+    params = load_params("params_r")
+    H, W = SHAPE
+    inside = []
+    for k in range(NUM):
+        name = f"final_syn_{k}"
+        if os.path.exists(os.path.join(rd.OUT, f"{name}.pt")):
+            raise SystemExit(f"{name} exists; not overwriting")
+        d = rd.build_synthetic(name, SEED0 + k, shape=SHAPE, slot_density=SLOT_DENSITY, latent_pad=LATENT_PAD)  # fmt: skip
+        t = torch.as_tensor(d["truths"]["law"]["locs"])
+        inside.append(int(((t >= 0) & (t < torch.tensor([H, W]))).all(1).sum()))
+    n = torch.tensor(inside, dtype=torch.float64)
+    expect = params["counts_rate"] * H * W
+    print(f"{NUM} images; sources inside: mean {n.mean():.1f} (expected {expect:.1f}), sd {n.std():.1f}, range {int(n.min())}-{int(n.max())}")  # fmt: skip
+
+
+def launch(gpus, dev_gpus):
+    logs = os.path.join(HERE, "logs")
+    os.makedirs(logs, exist_ok=True)
+    jobs = [(g, [f"final_syn_{k}" for k in range(j, NUM, len(gpus))], f"final_syn_gpu{g}") for j, g in enumerate(gpus)]  # fmt: skip
+    jobs += [(g, [name], f"final_{name}") for g, name in zip(dev_gpus, DEV)]
+    for g, names, tag in jobs:
+        cmd = [sys.executable, os.path.join(HERE, "misspec_run.py"), *names, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        log = open(os.path.join(logs, f"{tag}.log"), "a")
+        p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
+        print(f"pid {p.pid}: GPU {g}: {' '.join(names)}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("what", choices=["generate", "launch"])
+    ap.add_argument("--gpus", type=int, nargs="+")
+    ap.add_argument("--dev-gpus", type=int, nargs="*", default=[])
+    args = ap.parse_args()
+    if args.what == "generate":
+        generate()
+    else:
+        launch(args.gpus, args.dev_gpus)
+
+
+if __name__ == "__main__":
+    main()
