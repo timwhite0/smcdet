@@ -52,7 +52,25 @@ from scipy.optimize import linear_sum_assignment
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-MAG_EDGES = [14.0, 17.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0]
+# Magnitude bins, as in the manuscript: everything brighter than 18 in one
+# bin, then unit bins to 24 for the source counts and half-magnitude bins for
+# the matching metrics. MAG_LOWER is brighter than any modelled source.
+MAG_LOWER = 13.0
+MAG_EDGES = [MAG_LOWER] + [18.0 + k for k in range(7)]
+MATCH_EDGES = [MAG_LOWER] + [18.0 + 0.5 * k for k in range(13)]
+
+
+def bin_labels(edges):
+    return [f"<{edges[1]:.1f}"] + [f"[{a:.1f}, {b:.1f})" for a, b in zip(edges[1:-1], edges[2:])]  # fmt: skip
+
+
+def bin_axis(ax, edges, fontsize=8):
+    """Bins at 0, 1, 2, ... with interval labels; returns the positions."""
+    xs = list(range(len(edges) - 1))
+    ax.set_xticks(xs, bin_labels(edges), fontsize=fontsize, rotation=45, ha="right", rotation_mode="anchor")  # fmt: skip
+    return xs
+
+
 BOUNDARY_EDGES = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
 NEAR_EDGES = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 100.0]
 FAINT = 2.5  # nmgy (mag 21.5): "faint" sources for the profiles
@@ -281,7 +299,7 @@ def image_metrics(o, gen, num_match=50):
         out["near_est"] = out["near_true"] = torch.zeros(len(NEAR_EDGES) - 1).double()
 
     # --- matching on a subset of catalogs
-    nb = len(MAG_EDGES) - 1
+    nb = len(MATCH_EDGES) - 1
     tot = {k: torch.zeros(nb, dtype=torch.float64) for k in ("et", "em", "tt", "tm")}
     order = torch.argsort(o["cat"].long(), stable=True)
     cats, counts = torch.unique_consecutive(o["cat"][order].long(), return_counts=True)
@@ -294,10 +312,10 @@ def image_metrics(o, gen, num_match=50):
         el, emg = o["locs"][rows], em[rows]
         a, b = match(o["true_locs"], tmag, el, emg)
         ein = inside(el, shape)
-        tot["et"] += hist(emg[ein], MAG_EDGES)
-        tot["em"] += hist(emg[ein & b], MAG_EDGES)
-        tot["tt"] += hist(tmag[tm], MAG_EDGES)
-        tot["tm"] += hist(tmag[tm & a], MAG_EDGES)
+        tot["et"] += hist(emg[ein], MATCH_EDGES)
+        tot["em"] += hist(emg[ein & b], MATCH_EDGES)
+        tot["tt"] += hist(tmag[tm], MATCH_EDGES)
+        tot["tm"] += hist(tmag[tm & a], MATCH_EDGES)
         per_cat["et"].append(hist(emg[ein], MAG_EDGES))
         per_cat["em"].append(hist(emg[ein & b], MAG_EDGES))
         per_cat["tm"].append(hist(tmag[tm & a], MAG_EDGES))
@@ -427,10 +445,11 @@ def report(config, S):
 
     print(
         "  by magnitude bin "
-        + " ".join(f"{a:g}-{b:g}" for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:]))
+        + " ".join(bin_labels(MAG_EDGES))
         + f"   (true sources: {[int(v) for v in S['mag_true'].tolist()]})"
     )
     row("posterior / true count", S["mag"])
+    print("  by magnitude bin " + " ".join(bin_labels(MATCH_EDGES)))
     row("precision", S["precision"])
     row("recall", S["recall"])
     print(
@@ -478,12 +497,13 @@ def figure(config, S, path):
         ax.set_xlabel("rank (flat if calibrated)", fontsize=8)
     for ax in axes[0][n:]:
         ax.axis("off")
-    mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
+    mid = list(range(len(MAG_EDGES) - 1))
     ax = axes[1][0]
+    mmid = bin_axis(ax, MATCH_EDGES, 6)
     for name, c in (("precision", accent), ("recall", "#c8642a")):
         e, s = S[name]
         ax.errorbar(
-            mid,
+            mmid,
             e.numpy(),
             yerr=2 * s.numpy(),
             color=c,
@@ -547,6 +567,8 @@ def figure(config, S, path):
             ax.set_xticklabels(
                 [f"{a:g}-{b:g}" for a, b in zip(edges[:-1], edges[1:])], fontsize=7
             )
+        if k == "mag":
+            bin_axis(ax, MAG_EDGES, 7)
         ax.axhline(1, color=ink, lw=1, ls="--")
         ax.set_title(title, fontsize=9, color=ink)
         ax.set_xlabel(xl, fontsize=8)
@@ -614,13 +636,13 @@ def coverage_panel(ax, S, size=16, title=True):
 
 def matching_panel(ax, S, title=True):
     """Precision, recall and F1 by magnitude bin (2 standard errors)."""
-    mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
+    mid = bin_axis(ax, MATCH_EDGES, 6)
     for name, col, mk in (("precision", ACCENT, "o"), ("recall", WARM, "s")):
         e, se = S[name]
         ax.errorbar(mid, e.numpy(), yerr=2 * se.numpy(), color=col, marker=mk, ms=4, lw=1.5, label=name)  # fmt: skip
     ax.plot(mid, S["f1"].numpy(), color=THIRD, marker="^", ms=4, lw=1.5, label="F1")
     ax.set_ylim(0, 1.02)
-    ax.set_xlabel("r-band magnitude" if not title else "magnitude", fontsize=9)
+    ax.set_xlabel("magnitude", fontsize=9)
     if title:
         ax.set_title("matching (0.5 px, 0.5 mag) by magnitude", fontsize=9, color=INK)
     ax.legend(fontsize=8, frameon=False)
@@ -641,15 +663,14 @@ def paper_figure(config, S, path):
     counts_panel(fig, axes[0], S)
     coverage_panel(axes[1], S)
     matching_panel(axes[2], S)
-    mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
 
     ax = axes[3]
     m = S["match_sums"]
     width = 0.2
-    xs = torch.arange(len(mid)).double()
+    xs = torch.arange(len(MATCH_EDGES) - 1).double()
     for k, (key, col, lab) in enumerate((("tt", ink, "true sources"), ("et", accent, "posterior sources"), ("tm", "#9aa0a8", "true, matched"), ("em", "#8db3d9", "posterior, matched"))):  # fmt: skip
         ax.bar((xs + (k - 1.5) * width).numpy(), m[key].numpy(), width * 0.92, color=col, label=lab)  # fmt: skip
-    ax.set_xticks(xs.numpy(), [f"{a:g}-{b:g}" for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])], fontsize=8)  # fmt: skip
+    bin_axis(ax, MATCH_EDGES, 6)
     ax.set_xlabel("magnitude", fontsize=9)
     ax.set_title("sources by magnitude (mean over posterior catalogs)", fontsize=9, color=ink)  # fmt: skip
     ax.legend(fontsize=8, frameon=False)
@@ -664,7 +685,7 @@ def manuscript_figures(S, prefix, size=8):
     captions carry them): PREFIX_counts.png (true against posterior source
     count per 8x8 region), PREFIX_coverage.png (interval coverage of the count
     and total flux of size x size regions), PREFIX_matching.png (precision,
-    recall, F1 by magnitude) and PREFIX_magbins.png (all and matched sources by
+    recall, F1 by half-magnitude bin, three panels) and PREFIX_magbins.png (all and matched sources by
     magnitude with posterior intervals)."""
     import matplotlib
 
@@ -676,13 +697,30 @@ def manuscript_figures(S, prefix, size=8):
     fig.tight_layout()
     fig.savefig(prefix + "_counts.png", dpi=200)
     plt.close(fig)
-    for name, draw in (("coverage", lambda a: coverage_panel(a, S, size, title=False)), ("matching", lambda a: matching_panel(a, S, title=False))):  # fmt: skip
-        fig, ax = plt.subplots(figsize=(5.2, 4.4))
+    fig, ax = plt.subplots(figsize=(5.2, 4.4))
+    _style(ax)
+    coverage_panel(ax, S, size, title=False)
+    fig.tight_layout()
+    fig.savefig(prefix + "_coverage.png", dpi=200)
+    plt.close(fig)
+    # precision, recall and F1 in three panels, half-magnitude bins
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4.6))
+    p, r = S["precision"], S["recall"]
+    for ax, (name, e, se) in zip(axes, (("Precision", *p), ("Recall", *r), ("F1 score", S["f1"], None))):  # fmt: skip
         _style(ax)
-        draw(ax)
-        fig.tight_layout()
-        fig.savefig(f"{prefix}_{name}.png", dpi=200)
-        plt.close(fig)
+        xs = bin_axis(ax, MATCH_EDGES, 8)
+        ok = torch.isfinite(e)
+        x = [v for v, o_ in zip(xs, ok) if o_]
+        if se is None:
+            ax.plot(x, e[ok].numpy(), color=ACCENT, marker="o", ms=4, lw=1.8)
+        else:
+            ax.errorbar(x, e[ok].numpy(), yerr=2 * se[ok].numpy(), color=ACCENT, marker="o", ms=4, lw=1.8, capsize=2)  # fmt: skip
+        ax.set_ylim(0, 1.05)
+        ax.set_ylabel(name, fontsize=11)
+        ax.set_xlabel("r-band magnitude (dimmer to the right)", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(prefix + "_matching.png", dpi=200)
+    plt.close(fig)
     clf_figure(None, S, prefix + "_magbins.png")
 
 
@@ -697,7 +735,6 @@ def clf_figure(config, S, path):
 
     ink, accent = "#33373d", "#2f6fb0"
     xs = torch.arange(len(MAG_EDGES) - 1).double()
-    labels = [f"{a:g}-{b:g}" for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
     q = torch.tensor([0.05, 0.5, 0.95], dtype=torch.float64)
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.4))
     panels = (
@@ -710,7 +747,7 @@ def clf_figure(config, S, path):
         lo, med, hi = draws.quantile(q, dim=0)
         ax.plot(xs.numpy(), truth.numpy(), color=ink, marker="v", ms=6, lw=1.5, label=tlabel)  # fmt: skip
         ax.errorbar(xs.numpy(), med.numpy(), yerr=torch.stack([med - lo, hi - med]).numpy(), color=accent, marker="o", ms=5, lw=1.5, capsize=3, label="posterior: median and 90% interval")  # fmt: skip
-        ax.set_xticks(xs.numpy(), labels, fontsize=8)
+        bin_axis(ax, MAG_EDGES, 8)
         ax.set_xlabel("r-band magnitude (dimmer to the right)", fontsize=9)
         ax.set_ylabel(ylabel, fontsize=9)
         ax.set_ylim(bottom=0)
