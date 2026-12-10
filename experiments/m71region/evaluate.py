@@ -562,21 +562,18 @@ def figure(config, S, path):
     plt.close(fig)
 
 
-def paper_figure(config, S, path):
-    """The manuscript's summaries: count confusion matrix, flux interval
-    coverage, matching metrics and counts by magnitude."""
-    import matplotlib
+INK, ACCENT, WARM, THIRD = "#33373d", "#2f6fb0", "#c8642a", "#4b9b6e"
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
 
-    ink, accent, warm, third = "#33373d", "#2f6fb0", "#c8642a", "#4b9b6e"
-    fig, axes = plt.subplots(1, 4, figsize=(18, 4.4))
-    for ax in axes[1:]:
-        ax.tick_params(colors=ink, labelsize=8)
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
-    ax = axes[0]
+def _style(ax):
+    ax.tick_params(colors=INK, labelsize=8)
+    for sp in ("top", "right"):
+        ax.spines[sp].set_visible(False)
+
+
+def counts_panel(fig, ax, S, title=True):
+    """True against posterior source count per 8x8 region (confusion matrix
+    over regions and posterior catalogs; symmetric if calibrated)."""
     c = S["conf8"]
     im = ax.imshow(c.numpy(), cmap="Blues", origin="lower")
     n = c.shape[0]
@@ -585,40 +582,66 @@ def paper_figure(config, S, path):
             v = c[i, j].item()
             if v >= 0.5:
                 ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7,
-                        color="white" if v > 0.6 * c.max().item() else ink)  # fmt: skip
+                        color="white" if v > 0.6 * c.max().item() else INK)  # fmt: skip
     ticks = [str(k) for k in range(n - 1)] + [f"{n - 1}+"]
     ax.set_xticks(range(n), ticks, fontsize=8)
     ax.set_yticks(range(n), ticks, fontsize=8)
     ax.set_xlabel("posterior source count", fontsize=9)
     ax.set_ylabel("true source count", fontsize=9)
-    asym = (c - c.T).abs().sum().item() / (2 * c.sum().item())
-    ax.set_title(f"source counts per 8x8 region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=ink)  # fmt: skip
+    if title:
+        asym = (c - c.T).abs().sum().item() / (2 * c.sum().item())
+        ax.set_title(f"source counts per 8x8 region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=INK)  # fmt: skip
     fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
 
-    ax = axes[1]
+
+def coverage_panel(ax, S, size=16, title=True):
+    """Empirical against nominal coverage of central credible intervals for
+    the total flux and the source count of size x size regions."""
     levels = torch.linspace(0.05, 0.95, 19)
-    for key, col, lab in (("flux16_all", accent, "total flux per 16x16 region"), ("count16_all", warm, "source count per 16x16 region")):  # fmt: skip
+    for key, col, lab in ((f"flux{size}_all", ACCENT, f"total flux per {size}x{size} region"), (f"count{size}_all", WARM, f"source count per {size}x{size} region")):  # fmt: skip
         if key + "_pit" not in S:
             continue
         u = S[key + "_pit"]
         cov = [(((u >= (1 - lv) / 2) & (u <= (1 + lv) / 2)).double().mean().item()) for lv in levels.tolist()]  # fmt: skip
         ax.plot(levels.numpy(), cov, color=col, marker="o", ms=3.5, lw=1.5, label=lab)
-    ax.plot([0, 1], [0, 1], color=ink, lw=1, ls="--")
+    ax.plot([0, 1], [0, 1], color=INK, lw=1, ls="--")
     ax.set_xlabel("nominal coverage of central credible interval", fontsize=9)
     ax.set_ylabel("empirical coverage", fontsize=9)
-    ax.set_title("interval coverage", fontsize=9, color=ink)
+    if title:
+        ax.set_title("interval coverage", fontsize=9, color=INK)
     ax.legend(fontsize=8, frameon=False)
 
+
+def matching_panel(ax, S, title=True):
+    """Precision, recall and F1 by magnitude bin (2 standard errors)."""
     mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
-    ax = axes[2]
-    for name, col, mk in (("precision", accent, "o"), ("recall", warm, "s")):
+    for name, col, mk in (("precision", ACCENT, "o"), ("recall", WARM, "s")):
         e, se = S[name]
         ax.errorbar(mid, e.numpy(), yerr=2 * se.numpy(), color=col, marker=mk, ms=4, lw=1.5, label=name)  # fmt: skip
-    ax.plot(mid, S["f1"].numpy(), color=third, marker="^", ms=4, lw=1.5, label="F1")
+    ax.plot(mid, S["f1"].numpy(), color=THIRD, marker="^", ms=4, lw=1.5, label="F1")
     ax.set_ylim(0, 1.02)
-    ax.set_xlabel("magnitude", fontsize=9)
-    ax.set_title("matching (0.5 px, 0.5 mag) by magnitude", fontsize=9, color=ink)
+    ax.set_xlabel("r-band magnitude" if not title else "magnitude", fontsize=9)
+    if title:
+        ax.set_title("matching (0.5 px, 0.5 mag) by magnitude", fontsize=9, color=INK)
     ax.legend(fontsize=8, frameon=False)
+
+
+def paper_figure(config, S, path):
+    """The manuscript's summaries in one row: count confusion matrix, interval
+    coverage, matching metrics and counts by magnitude."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    ink, accent = INK, ACCENT
+    fig, axes = plt.subplots(1, 4, figsize=(18, 4.4))
+    for ax in axes[1:]:
+        _style(ax)
+    counts_panel(fig, axes[0], S)
+    coverage_panel(axes[1], S)
+    matching_panel(axes[2], S)
+    mid = [(a + b) / 2 for a, b in zip(MAG_EDGES[:-1], MAG_EDGES[1:])]
 
     ax = axes[3]
     m = S["match_sums"]
@@ -634,6 +657,33 @@ def paper_figure(config, S, path):
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)
+
+
+def manuscript_figures(S, prefix, size=8):
+    """The manuscript's figures, one file each and without titles (the
+    captions carry them): PREFIX_counts.png (true against posterior source
+    count per 8x8 region), PREFIX_coverage.png (interval coverage of the count
+    and total flux of size x size regions), PREFIX_matching.png (precision,
+    recall, F1 by magnitude) and PREFIX_magbins.png (all and matched sources by
+    magnitude with posterior intervals)."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(5.2, 4.4))
+    counts_panel(fig, ax, S, title=False)
+    fig.tight_layout()
+    fig.savefig(prefix + "_counts.png", dpi=200)
+    plt.close(fig)
+    for name, draw in (("coverage", lambda a: coverage_panel(a, S, size, title=False)), ("matching", lambda a: matching_panel(a, S, title=False))):  # fmt: skip
+        fig, ax = plt.subplots(figsize=(5.2, 4.4))
+        _style(ax)
+        draw(ax)
+        fig.tight_layout()
+        fig.savefig(f"{prefix}_{name}.png", dpi=200)
+        plt.close(fig)
+    clf_figure(None, S, prefix + "_magbins.png")
 
 
 def clf_figure(config, S, path):
@@ -668,9 +718,10 @@ def clf_figure(config, S, path):
         for sp in ("top", "right"):
             ax.spines[sp].set_visible(False)
         ax.legend(fontsize=8, frameon=False)
-    fig.suptitle(f"{config}: {S['num_images']} images, {len(S['clf']['et'])} posterior catalogs", fontsize=11, color=ink)  # fmt: skip
+    if config is not None:
+        fig.suptitle(f"{config}: {S['num_images']} images, {len(S['clf']['et'])} posterior catalogs", fontsize=11, color=ink)  # fmt: skip
     fig.tight_layout()
-    fig.savefig(path, dpi=130)
+    fig.savefig(path, dpi=130 if config is not None else 200)
     plt.close(fig)
 
 
@@ -821,6 +872,7 @@ def main():
         figure(config, S, os.path.join(figs, f"study_{name}.png"))
         paper_figure(config, S, os.path.join(figs, f"paper_{name}.png"))
         clf_figure(config, S, os.path.join(figs, f"clf_{name}.png"))
+        manuscript_figures(S, os.path.join(figs, f"ms_{name}"))
         for o in runs[: args.maps]:
             detection_map(o, os.path.join(figs, f"map_{name}_{o['index']}.png"))
     if args.compare:
