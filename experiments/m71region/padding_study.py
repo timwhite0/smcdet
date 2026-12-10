@@ -10,6 +10,13 @@ edge alike.
                                                         manuscript figures, maps
     python padding_study.py table                       comparison table and figure
 
+Slot study (--study slots): four of the tile-16 configurations with half the
+slots (study.CONFIGS["S40_t16_i<ipad>_l<lpad>"], 40 per 16x16 core) on twelve
+new images drawn from the 40-slot prior (s40_syn_<k>; the slot prior reaches
+12 pixels beyond the image). Same measures and figures; the table also sets
+each configuration next to its 80-slot result from the padding study, which
+is on different images (unpaired).
+
 All region measures use 8x8 regions (the only size inside one tile for both
 tile sizes). Standard errors are bootstrap over images, with the same
 resampled images for every configuration, so differences are paired.
@@ -36,6 +43,8 @@ import regions_data as rd  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(HERE, "results", "misspec_runs")
+STUDY = "padding"
+PREFIX = "new_syn"  # datasets PREFIX_<k>
 OUT = os.path.join(HERE, "results", "misspec", "padding")
 FIGS = os.path.join(HERE, "results", "figures", "padding")
 CONFIGS = [
@@ -54,21 +63,35 @@ REFERENCE = "P_t16_i4_l8"
 IMAGES = list(range(12))
 MAPS = (0, 1)
 MAG_LO, MAG_HI = 19.0, 23.0
+# matching by magnitude: groups of evaluate.MATCH_EDGES bins
+MATCH_GROUPS = (("< 20", 13.0, 20.0), ("20-22", 20.0, 22.0), ("22-24", 22.0, 24.0))
+SLOT_CONFIGS = ["S40_t16_i0_l8", "S40_t16_i4_l4", "S40_t16_i4_l8", "S40_t16_i4_l12"]
+
+
+def use(study):
+    """Select the study: its configurations, datasets and output folders."""
+    global STUDY, PREFIX, OUT, FIGS, CONFIGS, CURRENT, REFERENCE
+    if study == "slots":
+        STUDY, PREFIX = "slots", "s40_syn"
+        OUT = os.path.join(HERE, "results", "misspec", "slots")
+        FIGS = os.path.join(HERE, "results", "figures", "slots")
+        CONFIGS, CURRENT, REFERENCE = SLOT_CONFIGS, None, "S40_t16_i4_l8"
 
 
 def label(c):
     if c == CURRENT:
         return "current (16; 4/8; 8, edge 4)"
-    t, i, lp = c[3:].split("_")
-    return f"tile {t}, ipad {i[1:]}, lpad {lp[1:]}"
+    kind, t, i, lp = c.split("_")
+    slots = ", 40 slots" if kind == "S40" else ""
+    return f"tile {t[1:]}, ipad {i[1:]}, lpad {lp[1:]}{slots}"
 
 
 def load(config, k):
-    path = os.path.join(RUNS, f"new_syn_{k}_{config}_s0.pt")
+    path = os.path.join(RUNS, f"{PREFIX}_{k}_{config}_s0.pt")
     if not os.path.exists(path):
         return None
     o = torch.load(path, map_location="cpu", weights_only=False)
-    d = torch.load(os.path.join(rd.OUT, f"new_syn_{k}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
+    d = torch.load(os.path.join(rd.OUT, f"{PREFIX}_{k}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
     o = me.with_truth(o, d, "law")
     o["index"] = k
     return o
@@ -123,7 +146,7 @@ def score(config):
         m = ev.image_metrics(o, gen)
         done[k] = dict(metrics=m, scalars=scalars(o, m))
         if k in MAPS:
-            ev.detection_map(o, os.path.join(FIGS, f"map_{config}_new_syn_{k}.png"))
+            ev.detection_map(o, os.path.join(FIGS, f"map_{config}_{PREFIX}_{k}.png"))
         torch.save(done, cache + ".tmp")
         os.replace(cache + ".tmp", cache)
     if done:
@@ -138,22 +161,37 @@ def score(config):
 
 def table():
     per = {}
-    for c in [CURRENT] + CONFIGS:
+    every = ([CURRENT] if CURRENT else []) + CONFIGS
+    for c in every:
         p = os.path.join(OUT, f"metrics_{c}.pt")
         if os.path.exists(p):
             per[c] = torch.load(p, weights_only=False)
-    names = [c for c in [CURRENT] + CONFIGS if c in per]
+    names = [c for c in every if c in per]
     images = sorted(set.intersection(*[set(per[c]) for c in names]))
     n = len(images)
     gen = torch.Generator().manual_seed(0)
     idx = torch.randint(n, (2000, n), generator=gen)  # shared: paired differences
 
-    def boot(c, key):
-        v = torch.tensor(
-            [per[c][k]["scalars"][key] for k in images], dtype=torch.float64
-        )
+    def pairs(entry, key):
+        """(numerator, denominator) of a measure for one image."""
+        if key.startswith(("recall ", "precision ")):
+            kind, group = key.split(" ", 1)
+            lo, hi = next((a, b) for g, a, b in MATCH_GROUPS if g == group)
+            e = ev.MATCH_EDGES
+            sel = [j for j in range(len(e) - 1) if e[j] >= lo and e[j + 1] <= hi]
+            m = entry["metrics"]
+            a, b = ("match_tm", "match_tt") if kind == "recall" else ("match_em", "match_et")  # fmt: skip
+            assert len(m[a]) == len(e) - 1
+            return m[a][sel].sum().item(), m[b][sel].sum().item()
+        return entry["scalars"][key]
+
+    def boot_of(entries, key, index):
+        v = torch.tensor([pairs(x, key) for x in entries], dtype=torch.float64)
         num, den = v[:, 0], v[:, 1]
-        return (num.sum() / den.sum()).item(), num[idx].sum(1) / den[idx].sum(1)
+        return (num.sum() / den.sum()).item(), num[index].sum(1) / den[index].sum(1)
+
+    def boot(c, key):
+        return boot_of([per[c][k] for k in images], key, idx)
 
     def diff(c, a, b):  # precision - recall
         ea, ba = boot(c, a)
@@ -161,6 +199,8 @@ def table():
         return ea - eb, ba - bb
 
     keys = ["bias_edge", "bias_interior", "bias_all", "count_cov90", "flux_cov90", "count_cov90_interior", "flux_cov90_interior", "count_ratio", "boundary_near", "boundary_far", "seconds", "memory", "iters", "cap_hit"]  # fmt: skip
+    match_keys = [f"{kind} {g}" for kind in ("recall", "precision") for g, _, _ in MATCH_GROUPS]  # fmt: skip
+    keys += match_keys
     R = {c: {k: boot(c, k) for k in keys} for c in names}
     for c in names:
         R[c]["prec_minus_rec"] = diff(c, "precision", "recall")
@@ -175,6 +215,7 @@ def table():
 
     # --- selection rule
     cand = [c for c in names if c != CURRENT]
+    title = "Padding study" if STUDY == "padding" else "Slot study (40 slots per 16x16 core, images from the 40-slot prior)"  # fmt: skip
     step1 = [c for c in cand if all(abs(es(c, k)[0]) <= 2 * es(c, k)[1] for k in ("bias_edge", "bias_interior"))]  # fmt: skip
     step2 = []
     for c in step1:
@@ -189,11 +230,11 @@ def table():
 
     def f(c, k, digits=3):
         e, s = es(c, k)
-        return f"{e:+.{digits}f} ({s:.{digits}f})" if k.startswith(("bias", "prec")) else f"{e:.{digits}f} ({s:.{digits}f})"  # fmt: skip
+        return f"{e:+.{digits}f} ({s:.{digits}f})" if k.startswith("bias") or k == "prec_minus_rec" else f"{e:.{digits}f} ({s:.{digits}f})"  # fmt: skip
 
     cols = [("bias_edge", "count bias, edge"), ("bias_interior", "count bias, interior"), ("count_cov90", "count cov90"), ("flux_cov90", "flux cov90"), ("count_ratio", "count ratio 19-23"), ("boundary_near", "post/true <2px of tile bdry"), ("boundary_far", "post/true >=2px"), ("prec_minus_rec", "prec - rec")]  # fmt: skip
     lines = [
-        f"Padding study: {n} images ({images}); standard errors over images in brackets",
+        f"{title}: {n} images ({images}); standard errors over images in brackets",
         "",
     ]
     lines.append(
@@ -228,6 +269,43 @@ def table():
                     )
                     + " |"
                 )
+    lines += ["", "Matching by magnitude (pooled over images):", ""]
+    lines.append("| configuration | " + " | ".join(match_keys) + " |")
+    lines.append("|" + "---|" * (len(match_keys) + 1))
+    for c in names:
+        lines.append(f"| {label(c)} | " + " | ".join(f(c, k) for k in match_keys) + " |")  # fmt: skip
+    if STUDY == "slots":
+        # each configuration next to its 80-slot result (padding study,
+        # different images: the standard error of a difference is unpaired)
+        pad_out = os.path.join(HERE, "results", "misspec", "padding")
+        cmp_keys = [k for k, _ in cols] + match_keys + ["seconds", "iters", "cap_hit"]
+        lines += ["", "40 slots minus 80 slots (padding study, different images; unpaired standard error; * = beyond 2 standard errors):", ""]  # fmt: skip
+        lines.append("| configuration | " + " | ".join(dict(cols).get(k, k) for k in cmp_keys) + " |")  # fmt: skip
+        lines.append("|" + "---|" * (len(cmp_keys) + 1))
+        slot_cmp = {}
+        for c in names:
+            old = torch.load(os.path.join(pad_out, f"metrics_{c.replace('S40', 'P')}.pt"), weights_only=False)  # fmt: skip
+            ents = [old[k] for k in sorted(old)]
+            oidx = torch.randint(len(ents), (2000, len(ents)), generator=torch.Generator().manual_seed(1))  # fmt: skip
+            cells = []
+            slot_cmp[c] = {}
+            for k in cmp_keys:
+                if k == "prec_minus_rec":
+                    ep, bp = boot_of(ents, "precision", oidx)
+                    er, br = boot_of(ents, "recall", oidx)
+                    e0, b0 = ep - er, bp - br
+                else:
+                    e0, b0 = boot_of(ents, k, oidx)
+                e1, s1 = es(c, k)
+                d, se = e1 - e0, (s1**2 + b0.std().item() ** 2) ** 0.5
+                slot_cmp[c][k] = (e1, e0, d, se)
+                if k == "seconds":
+                    cells.append(f"{e1:.0f} vs {e0:.0f} ({e1 / e0:.2f}x)")
+                elif k in ("iters", "cap_hit"):
+                    cells.append(f"{e1:.4g} vs {e0:.4g}")
+                else:
+                    cells.append(f"{d:+.3f} ({se:.3f}){'*' if abs(d) > 2 * se else ''}")
+            lines.append(f"| {label(c)} | " + " | ".join(cells) + " |")
     lines += [
         "",
         f"Selection rule: step 1 keeps {[label(c) for c in step1]}; step 2 keeps {[label(c) for c in step2]}; cheapest: {label(pick) if pick else None}",
@@ -237,7 +315,8 @@ def table():
     print(text)
     os.makedirs(OUT, exist_ok=True)
     open(os.path.join(OUT, f"table_{n}.md"), "w").write(text + "\n")
-    json.dump({c: {k: es(c, k) for k in keys} for c in names} | {"images": images, "step1": step1, "step2": step2, "pick": pick}, open(os.path.join(OUT, f"table_{n}.json"), "w"), indent=1)  # fmt: skip
+    extra = {"vs_80_slots": slot_cmp} if STUDY == "slots" else {}
+    json.dump({c: {k: es(c, k) for k in keys} for c in names} | {"images": images, "step1": step1, "step2": step2, "pick": pick} | extra, open(os.path.join(OUT, f"table_{n}.json"), "w"), indent=1)  # fmt: skip
 
     # --- comparison figure: one row per configuration, one panel per measure
     import matplotlib
@@ -259,20 +338,22 @@ def table():
         ax.set_ylim(-0.6, len(names) - 0.4)
         ax.grid(axis="y", color="#e6e6e6", lw=0.6)
     axes[0].set_yticks(ys, [label(c) for c in names], fontsize=9)
-    fig.suptitle(f"Padding study: {n} new-model synthetic images, 64x64 (error bars: 2 standard errors over images)", fontsize=10)  # fmt: skip
+    fig.suptitle(f"{title}: {n} new-model synthetic images, 64x64 (error bars: 2 standard errors over images)", fontsize=10)  # fmt: skip
     fig.tight_layout()
     os.makedirs(FIGS, exist_ok=True)
-    fig.savefig(os.path.join(FIGS, f"padding_comparison_{n}.png"), dpi=170)
+    fig.savefig(os.path.join(FIGS, f"{STUDY}_comparison_{n}.png"), dpi=170)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["score", "table"])
     ap.add_argument("configs", nargs="*")
+    ap.add_argument("--study", choices=["padding", "slots"], default="padding")
     args = ap.parse_args()
+    use(args.study)
     torch.set_num_threads(4)
     if args.what == "score":
-        for c in args.configs or [CURRENT] + CONFIGS:
+        for c in args.configs or ([CURRENT] if CURRENT else []) + CONFIGS:
             score(c)
     else:
         table()

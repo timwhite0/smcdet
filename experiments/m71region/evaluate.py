@@ -326,6 +326,153 @@ def image_metrics(o, gen, num_match=50):
     return out
 
 
+def block_metrics(o, gen, block=32, num_match=50, min_valid=0.5):
+    """image_metrics of one image, split over its block x block pieces: a
+    list of dicts (one per block, row-major) with the keys summarize needs.
+
+    For a single real image, where images cannot be resampled: summarize on
+    this list resamples blocks instead (a block bootstrap), and its pooled
+    quantities (ranks, confusion matrix, counts by magnitude, matching) are
+    those of the whole image. A unit (8x8 or 16x16 region) belongs to the
+    block that holds it, a source to the block it lies in; "interior" units
+    are those away from the image edge, as in image_metrics. With masks
+    (o["valid"]), units with less than min_valid of their pixels valid are
+    left out of the ranks, biases and the confusion matrix. Whole-image ranks
+    are not returned. The random stream is consumed exactly as in
+    image_metrics, so one block covering the image with min_valid=0
+    reproduces it exactly."""
+    if "valid" in o:
+        o = drop_masked(o)
+    cfg = o["config"]
+    assert not cfg["oracle"]
+    tile = cfg["tile"]
+    P = o["num_catalogs"]
+    shape = o["shape"]
+    H, W = shape
+    nbh, nbw = -(-H // block), -(-W // block)
+    nb = nbh * nbw
+
+    def bid(locs):
+        return (locs[:, 0] // block).long() * nbw + (locs[:, 1] // block).long()
+
+    def hist_b(x, b, edges):  # [nb, bins]
+        n = len(edges) - 1
+        idx = torch.bucketize(x, torch.tensor(edges), right=True) - 1
+        ok = (idx >= 0) & (idx < n)
+        return torch.bincount(b[ok] * n + idx[ok], minlength=nb * n).view(nb, n).double()  # fmt: skip
+
+    caps = [c for x in o["diagnostics"] for c in (x["cap_hit"] or [])]
+    out = [
+        dict(
+            seconds=o["seconds"],
+            iters=max(x["num_iters"] for x in o["diagnostics"]),
+            cap_hit=max(caps) if caps else 0.0,
+        )
+        for _ in range(nb)
+    ]
+
+    # --- ranks and bias per unit
+    def units(size):
+        nh, nw = H // size, W // size
+        i, j = torch.arange(nh * nw) // nw, torch.arange(nh * nw) % nw
+        ub = (i * size // block) * nbw + j * size // block
+        use = torch.ones(nh * nw, dtype=torch.bool)
+        if "valid" in o and min_valid > 0:
+            v = o["valid"][: nh * size, : nw * size].double()
+            use = v.reshape(nh, size, nw, size).mean((1, 3)).reshape(-1) >= min_valid
+        return ub, use
+
+    for size in [s for s in (8, 16) if s <= tile]:
+        t = unit_tables(o, size)
+        mult = multiplicity(cfg, shape, size)
+        ub, use = units(size)
+        for q in ("count", "flux"):
+            draws, truth = t[q]
+            u = pit(draws, truth, gen, mult)
+            bias = draws.mean(0) - truth
+            for part, sel in (("all", use), ("interior", use & ~t["edge"])):
+                for b in range(nb):
+                    m = sel & (ub == b)
+                    out[b][f"{q}{size}_{part}_pit"] = u[m]
+                    out[b][f"{q}{size}_{part}_bias"] = bias[m]
+    # --- confusion matrix of true vs posterior counts per 8x8 cell
+    draws, truth = unit_tables(o, 8)["count"]
+    ub, use = units(8)
+    n = CONF_MAX + 1
+    row = truth.clamp(max=CONF_MAX).long().expand_as(draws)
+    col = draws.clamp(max=CONF_MAX).long()
+    key = (ub * n * n + row * n + col)[:, use].reshape(-1)
+    conf = torch.zeros(nb * n * n, dtype=torch.float64)
+    conf.index_add_(0, key, torch.full((len(key),), 1.0 / P, dtype=torch.float64))
+    for b in range(nb):
+        out[b]["conf8"] = conf.view(nb, n, n)[b]
+    # whole-image ranks: only to keep the random stream as in image_metrics
+    t = unit_tables(o, tuple(shape))
+    for q in ("count", "flux"):
+        pit(*t[q], gen)
+    if "loglik" in o:
+        pit(o["loglik"].double()[:, None], torch.tensor([o["loglik_true"]]), gen)
+
+    # --- counts by magnitude
+    m, tm = inside(o["locs"], shape), inside(o["true_locs"], shape)
+    em, tmag = mags(o["fluxes"]), mags(o["true_fluxes"])
+    eb, tb = bid(o["locs"]), bid(o["true_locs"])  # valid where inside
+    res = dict(
+        mag_est=hist_b(em[m], eb[m], MAG_EDGES) / P,
+        mag_true=hist_b(tmag[tm], tb[tm], MAG_EDGES),
+    )
+    # --- profiles
+    for name, lim in (("all", math.inf), ("faint", FAINT)):
+        e = m & (o["fluxes"] < lim)
+        t_ = tm & (o["true_fluxes"] < lim)
+        res[f"boundary_{name}_est"] = hist_b(boundary_distance(o["locs"][e], tile), eb[e], BOUNDARY_EDGES) / P  # fmt: skip
+        res[f"boundary_{name}_true"] = hist_b(boundary_distance(o["true_locs"][t_], tile), tb[t_], BOUNDARY_EDGES)  # fmt: skip
+    bright = o["true_locs"][o["true_fluxes"] > BRIGHT]
+    if len(bright):
+        e = m & (o["fluxes"] < FAINT)
+        t_ = tm & (o["true_fluxes"] < FAINT)
+
+        def nearest(x):
+            return torch.cat(
+                [torch.cdist(c, bright).min(-1).values for c in x.split(100000)]
+            )
+
+        res["near_est"] = hist_b(nearest(o["locs"][e]), eb[e], NEAR_EDGES) / P
+        res["near_true"] = hist_b(nearest(o["true_locs"][t_]), tb[t_], NEAR_EDGES)
+    else:
+        res["near_est"] = res["near_true"] = torch.zeros(nb, len(NEAR_EDGES) - 1).double()  # fmt: skip
+
+    # --- matching on a subset of catalogs
+    nbin = len(MATCH_EDGES) - 1
+    tot = {k: torch.zeros(nb, nbin, dtype=torch.float64) for k in ("et", "em", "tt", "tm")}  # fmt: skip
+    order = torch.argsort(o["cat"].long(), stable=True)
+    cats, counts = torch.unique_consecutive(o["cat"][order].long(), return_counts=True)
+    starts = dict(zip(cats.tolist(), (counts.cumsum(0) - counts).tolist()))
+    sizes_ = dict(zip(cats.tolist(), counts.tolist()))
+    pick = torch.randperm(P, generator=gen)[:num_match].tolist()
+    per_cat = {k: [] for k in ("et", "em", "tm")}
+    for c in pick:
+        rows = order[starts[c] : starts[c] + sizes_[c]] if c in starts else order[:0]
+        el, emg, elb = o["locs"][rows], em[rows], eb[rows]
+        a, b_ = match(o["true_locs"], tmag, el, emg)
+        ein = inside(el, shape)
+        tot["et"] += hist_b(emg[ein], elb[ein], MATCH_EDGES)
+        tot["em"] += hist_b(emg[ein & b_], elb[ein & b_], MATCH_EDGES)
+        tot["tt"] += hist_b(tmag[tm], tb[tm], MATCH_EDGES)
+        tot["tm"] += hist_b(tmag[tm & a], tb[tm & a], MATCH_EDGES)
+        per_cat["et"].append(hist_b(emg[ein], elb[ein], MAG_EDGES))
+        per_cat["em"].append(hist_b(emg[ein & b_], elb[ein & b_], MAG_EDGES))
+        per_cat["tm"].append(hist_b(tmag[tm & a], tb[tm & a], MAG_EDGES))
+    for k, v in per_cat.items():
+        res["clf_" + k] = torch.stack(v, 1)  # [nb, catalogs, bins]
+    for k, v in tot.items():
+        res["match_" + k] = v / len(pick)
+    for b in range(nb):
+        for k, v in res.items():
+            out[b][k] = v[b]
+    return out
+
+
 def ratio(num, den, gen, reps=1000):
     """Ratio of sums over images with a bootstrap (over images) standard error.
 

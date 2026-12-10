@@ -473,13 +473,24 @@ def render_new(locs, flux, shape, model, level, rng):
 
 
 def build_synthetic(
-    name, seed, shape=(64, 64), tile=16, params_name="params_r", save=True
+    name,
+    seed,
+    shape=(64, 64),
+    tile=16,
+    params_name="params_r",
+    save=True,
+    slot_density=None,
+    latent_pad=None,
 ):
     """A synthetic image from the new model and its prior (no
     misspecification, except what the preparation itself introduces): the
     region and its latent ring from the sampler's slot prior, the surroundings
     from a Poisson field with the same density and flux law, no saturated
-    stars. Prepared exactly like a real region."""
+    stars. Prepared exactly like a real region.
+
+    slot_density (slots per square pixel; default study.SLOT_DENSITY) and
+    latent_pad (how far beyond the image the slot prior reaches; default
+    common.LATENT_PAD) set the slot prior the sources are drawn from."""
     from simulate import flux_kwargs, make_layout
     from smcdet.distributions import TruncatedBrokenPareto
     from smcdet.prior import CellPrior
@@ -488,7 +499,9 @@ def build_synthetic(
     model = pixel_model()
     params = common.load_params(params_name)
     H, W = shape
-    layout = make_layout(params, H, W, tile, round(SLOT_DENSITY * tile * tile))
+    density = SLOT_DENSITY if slot_density is None else slot_density
+    P = common.LATENT_PAD if latent_pad is None else latent_pad
+    layout = make_layout(params, H, W, tile, round(density * tile * tile), pad=P)
     g = layout.global_slots()
     low, high = g.low_high()
     prior = CellPrior(
@@ -501,7 +514,6 @@ def build_synthetic(
     area = (H + 2 * PAD) * (W + 2 * PAD)
     n = rng.poisson(params["counts_rate"] * area)
     ol = np.column_stack([rng.uniform(-PAD, H + PAD, n), rng.uniform(-PAD, W + PAD, n)])
-    P = common.LATENT_PAD
     out = ~((ol[:, 0] > -P) & (ol[:, 0] < H + P) & (ol[:, 1] > -P) & (ol[:, 1] < W + P))
     of = TruncatedBrokenPareto(params["flux_alpha"], params["flux_lower"], params["flux_upper"], params["flux_alpha2"], params["flux_break"]).sample([n]).cpu().numpy().astype(np.float64)  # fmt: skip
     torch.random.set_rng_state(state)
@@ -518,7 +530,7 @@ def build_synthetic(
     d = dict(name=name, rect=None, world="synthetic", seed=seed, params=params_name, model="new",
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
              fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=model["psf_radius"],
-             truths=dict(law=dict(locs=tl, flux=tf, V=np.full(len(tf), np.nan))), flux_to_r=1.0,
+             truths=dict(law=dict(locs=tl, flux=tf, V=np.full(len(tf), np.nan))), flux_to_r=1.0, slot_density=density, latent_pad=P,
              flux_lower_r=float(params["flux_lower"]), params_override=dict(background=lv), sat_rule="mask", prep=info)  # fmt: skip
     if save:
         _save(d, name)

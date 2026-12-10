@@ -110,13 +110,13 @@ CONFIGS.update(
 )
 
 
-def _padding(tile, image, latent):
+def _padding(tile, image, latent, **kw):
     """One image padding in every direction (toward sampled and unsampled
     tiles) and one latent padding beyond the pixels used, at tile boundaries
     and at the image edge alike. Tiles of a color are sampled independently,
     which needs image + latent <= tile."""
     assert image + latent <= tile
-    return _cfg(tile=tile, w=image, w_processed=image, r=latent, latent_pad=latent, groups=25, smc=FISHER_WIDE)  # fmt: skip
+    return _cfg(tile=tile, w=image, w_processed=image, r=latent, latent_pad=latent, groups=25, smc=FISHER_WIDE, **kw)  # fmt: skip
 
 
 # Padding study: P_t<tile>_i<image padding>_l<latent padding>
@@ -138,6 +138,15 @@ CONFIGS.update(
     }
 )
 # (8, 4, 8) is not possible: image + latent padding would exceed the tile.
+
+# Slot study: S40_t16_i<image padding>_l<latent padding>, the padding-study
+# configurations with half the slots (40 per 16x16 core, on-probability 0.22)
+CONFIGS.update(
+    {
+        f"S40_t16_i{i}_l{latent}": _padding(16, i, latent, slot_density=10 / 64)
+        for i, latent in ((0, 8), (4, 4), (4, 8), (4, 12))
+    }
+)
 
 
 def flatten(locs, fluxes):
@@ -192,7 +201,8 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
     # latent padding at the image edge: the layout's default unless the
     # configuration sets it (the padding study sets it equal to r)
     edge = {"pad": cfg["latent_pad"]} if "latent_pad" in cfg else {}
-    layout = make_layout(params, H, W, tile, round(SLOT_DENSITY * tile * tile), **edge)
+    density = cfg.get("slot_density", SLOT_DENSITY)  # slots per square pixel
+    layout = make_layout(params, H, W, tile, round(density * tile * tile), **edge)
     pm = make_pixel_model({**params, "psf_radius": d["psf_radius"]})
     smc = dict(SMC_DEFAULTS, **cfg["smc"])
     tl, tf = d["locs"][index].to(dev), d["fluxes"][index].to(dev)
