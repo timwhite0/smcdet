@@ -249,6 +249,12 @@ class TabulatedPixelModel(PixelModel):
             out = out + kr[:, i, None, None] * tmp[:, i : i + P]
         return out
 
+    @property
+    def patch_elements(self):
+        """Elements per source of the temporary PSF patch in contribution_flat
+        (it is built in full before the window is cut out of it)."""
+        return (2 * self.psf_radius + 1) ** 2
+
     def contribution_flat(self, locs, fluxes, origin, h, w):
         """Light (ADU) of S sources, each over its own pixel window.
 
@@ -696,6 +702,9 @@ class TemperedSMC(object):
 
         single = len(self.terms) == 1 and bool(self.terms[0].slot_mask.all())
         hw = max([t.shape[0] * t.shape[1] for t in self.terms], default=1)
+        # memory per pair: its light over the window, or the pixel model's
+        # temporary per-source patch if that is larger (small windows)
+        hw = max(hw, getattr(self.pm, "patch_elements", 0))
         s = 0
         while s < len(ends):
             # a block of ranks whose pairs' light fits in CHUNK_ELEMENTS

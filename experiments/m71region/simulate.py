@@ -35,10 +35,11 @@ from smcdet.cells import TileLayout  # noqa: E402
 from smcdet.prior import CellPrior  # noqa: E402
 
 
-def make_layout(params, height, width, tile, slots):
+def make_layout(params, height, width, tile, slots, pad=LATENT_PAD):
+    """pad: latent padding beyond the image edge (sources modelled out there)."""
     return TileLayout(
         tile_dim=tile,
-        pad=LATENT_PAD,
+        pad=pad,
         slots_per_core=slots,
         region_shape=(height, width),
         on_rate=params["counts_rate"],

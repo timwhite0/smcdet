@@ -110,6 +110,36 @@ CONFIGS.update(
 )
 
 
+def _padding(tile, image, latent):
+    """One image padding in every direction (toward sampled and unsampled
+    tiles) and one latent padding beyond the pixels used, at tile boundaries
+    and at the image edge alike. Tiles of a color are sampled independently,
+    which needs image + latent <= tile."""
+    assert image + latent <= tile
+    return _cfg(tile=tile, w=image, w_processed=image, r=latent, latent_pad=latent, groups=25, smc=FISHER_WIDE)  # fmt: skip
+
+
+# Padding study: P_t<tile>_i<image padding>_l<latent padding>
+CONFIGS.update(
+    {
+        f"P_t{t}_i{i}_l{latent}": _padding(t, i, latent)
+        for t, i, latent in (
+            (8, 0, 4),
+            (8, 0, 8),
+            (8, 4, 4),
+            (16, 0, 4),
+            (16, 0, 8),
+            (16, 0, 12),
+            (16, 4, 4),
+            (16, 4, 8),
+            (16, 4, 12),
+            (16, 8, 8),
+        )
+    }
+)
+# (8, 4, 8) is not possible: image + latent padding would exceed the tile.
+
+
 def flatten(locs, fluxes):
     """On sources of every catalog: cat [n] int16, locs [n, 2], fluxes [n]."""
     assert locs.shape[0] < 2**15
@@ -159,7 +189,10 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
     image = d["images"][index].to(dev)
     H, W = image.shape
     tile = cfg["tile"]
-    layout = make_layout(params, H, W, tile, round(SLOT_DENSITY * tile * tile))
+    # latent padding at the image edge: the layout's default unless the
+    # configuration sets it (the padding study sets it equal to r)
+    edge = {"pad": cfg["latent_pad"]} if "latent_pad" in cfg else {}
+    layout = make_layout(params, H, W, tile, round(SLOT_DENSITY * tile * tile), **edge)
     pm = make_pixel_model({**params, "psf_radius": d["psf_radius"]})
     smc = dict(SMC_DEFAULTS, **cfg["smc"])
     tl, tf = d["locs"][index].to(dev), d["fluxes"][index].to(dev)
@@ -185,7 +218,8 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
     else:
         locs, fluxes, diag = run_checkerboard(
             image, layout, pm, flux_kwargs(params),
-            cfg["groups"], cfg["per_group"], w=cfg["w"], r=cfg["r"], **common,
+            cfg["groups"], cfg["per_group"], w=cfg["w"], r=cfg["r"],
+            w_processed=cfg.get("w_processed"), **common,
         )  # fmt: skip
     torch.cuda.synchronize(dev)
     seconds = time.perf_counter() - start
