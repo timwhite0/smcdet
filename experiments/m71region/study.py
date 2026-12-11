@@ -151,6 +151,10 @@ CONFIGS.update(
 # The chosen configuration with one history taken from each group when a new
 # color starts (smcdet.checkerboard._select_histories), instead of K at random.
 CONFIGS["S40H_t16_i4_l8"] = _padding(16, 4, 8, slot_density=10 / 64, history_selection="per_group")  # fmt: skip
+# The same with the 2,500 catalogs split differently between histories and
+# particles per history (the reference is 25 x 100)
+for _k, _m in ((50, 50), (100, 25)):
+    CONFIGS[f"S40H_t16_i4_l8_k{_k}m{_m}"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=_k, per_group=_m)  # fmt: skip
 
 
 def flatten(locs, fluxes):
