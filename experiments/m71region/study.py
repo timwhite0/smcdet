@@ -148,6 +148,10 @@ CONFIGS.update(
     }
 )
 
+# The chosen configuration with one history taken from each group when a new
+# color starts (smcdet.checkerboard._select_histories), instead of K at random.
+CONFIGS["S40H_t16_i4_l8"] = _padding(16, 4, 8, slot_density=10 / 64, history_selection="per_group")  # fmt: skip
+
 
 def flatten(locs, fluxes):
     """On sources of every catalog: cat [n] int16, locs [n, 2], fluxes [n]."""
@@ -230,6 +234,7 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
             image, layout, pm, flux_kwargs(params),
             cfg["groups"], cfg["per_group"], w=cfg["w"], r=cfg["r"],
             w_processed=cfg.get("w_processed"), **common,
+            **({"history_selection": cfg["history_selection"]} if "history_selection" in cfg else {}),
         )  # fmt: skip
     torch.cuda.synchronize(dev)
     seconds = time.perf_counter() - start

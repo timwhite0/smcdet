@@ -822,6 +822,25 @@ def _run_tile_batch(
     return locs, fluxes, d_owns, diag
 
 
+def _select_histories(K, M, per_group):
+    """Rows of the K * M joint catalogs that become the K histories of the
+    next color.
+
+    per_group False: K rows at random, without replacement. per_group True
+    (only when the rows are K groups of M, group k in rows k * M .. k * M +
+    M - 1, as after any color but the first): one row at random from each
+    group. Either way a row is chosen without regard to its content, so each
+    history is still a draw from the joint distribution of the tiles sampled
+    so far. They differ in what survives: the M rows of a group share their
+    earlier tiles, so K random rows repeat some groups' earlier tiles and
+    drop others' (about K (1 - 1/e) distinct remain, fewer after each color),
+    while one row per group keeps all K.
+    """
+    if per_group:
+        return torch.arange(K) * M + torch.randint(M, (K,))
+    return torch.randperm(K * M)[:K]
+
+
 def run_checkerboard(
     image,
     layout,
@@ -835,6 +854,7 @@ def run_checkerboard(
     tiles_per_batch=None,
     valid=None,
     fixed_light=None,
+    history_selection="random",
     **smc_kwargs,
 ):
     """Grouped conditional checkerboard SMC on a grid of tiles.
@@ -847,7 +867,12 @@ def run_checkerboard(
         approximate target.
       - Histories: for each color after the first, K global histories (joint
         catalogs of all earlier tiles) are drawn once, and group k of every
-        tile of the color is conditioned on history k. Within group k, the M
+        tile of the color is conditioned on history k. history_selection
+        "random" draws them at random from all K * M catalogs; "per_group"
+        draws one from each of the K groups from the third color on, so the
+        earlier tiles keep K distinct draws (see _select_histories; the first
+        color is a single population, so the second color's histories are
+        drawn at random from it either way). Within group k, the M
         particles of different tiles are paired after independent random
         permutations, so every final particle has one consistent history.
       - Fixed light: all processed tiles whose block lies within the full PSF
@@ -875,12 +900,15 @@ def run_checkerboard(
 
     if w_processed is None:
         w_processed = r
+    if history_selection not in ("random", "per_group"):
+        raise ValueError(f"unknown history_selection {history_selection!r}")
     K, M = num_groups, particles_per_group
     P = K * M
     R = pixel_model.psf_radius
     colors = sorted({checkerboard_color(*t) for t in layout.tiles})
     history = {}  # tile -> (locs [P, d_own, 2], fluxes [P, d_own]), aligned
     diagnostics = []
+    grouped = False  # are the rows of `history` K groups of M?
 
     for c in colors:
         tiles = [t for t in layout.tiles if checkerboard_color(*t) == c]
@@ -898,7 +926,8 @@ def run_checkerboard(
         ):
             raise ValueError(f"tiles of color {c} interact at w={w}, r={r}")
 
-        idx = None if first else torch.randperm(P)[:K]  # K global histories
+        # K global histories
+        idx = None if first else _select_histories(K, M, grouped and history_selection == "per_group")  # fmt: skip
 
         # Batch the tiles of this color into runs of up to tiles_per_batch
         # (see _run_tile_batch).
@@ -955,6 +984,7 @@ def run_checkerboard(
                     history[p][0][idx].repeat_interleave(M, dim=0),
                     history[p][1][idx].repeat_interleave(M, dim=0),
                 )
+            grouped = True
         history.update(new)
 
     locs = torch.cat([history[t][0] for t in layout.tiles], dim=1)

@@ -258,3 +258,73 @@ def test_batched_tiles_have_the_unbatched_targets(monkeypatch):
             big.term.pixel_mask[q : q + 1],
         )
         assert torch.allclose(ll1, ll2, rtol=1e-5)
+
+
+def test_select_histories():
+    """One row per group: every group exactly once, each of its rows equally
+    likely. Random: the same call as before the option existed."""
+    for K, M in ((3, 4), (25, 100), (7, 1)):
+        idx = cb._select_histories(K, M, True)
+        assert idx.shape == (K,)
+        assert (idx // M == torch.arange(K)).all()
+    K, M, reps = 4, 5, 20000
+    torch.manual_seed(0)
+    picks = torch.stack([cb._select_histories(K, M, True) for _ in range(reps)]) % M
+    freq = torch.stack([torch.bincount(picks[:, k], minlength=M) for k in range(K)])
+    assert ((freq / reps - 1 / M).abs() < 0.015).all()  # 5 standard errors
+    torch.manual_seed(1)
+    a = cb._select_histories(K, M, False)
+    torch.manual_seed(1)
+    assert torch.equal(a, torch.randperm(K * M)[:K])
+
+
+def _distinct(lay, locs, fluxes):
+    """Number of distinct draws of each tile's own slots among the catalogs."""
+    out, off = {}, 0
+    for t in lay.tiles:
+        d = lay.own_slots(t).num_slots
+        rows = torch.cat([locs[:, off : off + d].flatten(1), fluxes[:, off : off + d]], 1)  # fmt: skip
+        out[t] = len(torch.unique(rows, dim=0))
+        off += d
+    return out
+
+
+def test_history_selection_per_group_keeps_every_history():
+    """With one history per group, tiles of the second and third colors keep
+    K distinct draws; with random selection they lose some. The catalogs of a
+    group still share their earlier tiles."""
+    K, M = 6, 5
+    lay, pm, image = _grid_problem()
+    with pytest.raises(ValueError):
+        cb.run_checkerboard(image, lay, pm, FLUX, K, M, w=1, r=2, w_processed=2, history_selection="x", **SMC_KWARGS)  # fmt: skip
+    counts = {}
+    for sel in ("per_group", "random"):
+        torch.manual_seed(3)
+        locs, fluxes, _ = cb.run_checkerboard(image, lay, pm, FLUX, K, M, w=1, r=2, w_processed=2, history_selection=sel, **SMC_KWARGS)  # fmt: skip
+        _check_catalog(lay, locs, fluxes, K * M)
+        n = _distinct(lay, locs, fluxes)
+        counts[sel] = {c: [n[t] for t in lay.tiles if cb.checkerboard_color(*t) == c] for c in range(4)}  # fmt: skip
+        off = 0
+        for t in lay.tiles:
+            d = lay.own_slots(t).num_slots
+            if cb.checkerboard_color(*t) != 3:
+                for k in range(K):
+                    rows = slice(k * M, (k + 1) * M)
+                    assert (locs[rows, off : off + d] == locs[k * M, off : off + d]).all()  # fmt: skip
+                    assert (fluxes[rows, off : off + d] == fluxes[k * M, off : off + d]).all()  # fmt: skip
+            off += d
+    assert all(x == K for c in (1, 2) for x in counts["per_group"][c])
+    assert all(x <= K for x in counts["per_group"][0])
+    # random selection repeats histories: fewer distinct draws in total
+    total = {s: sum(sum(counts[s][c]) for c in (0, 1)) for s in counts}
+    assert total["random"] < total["per_group"]
+
+
+def test_history_selection_default_is_unchanged():
+    """The default reproduces a run made with the option spelled out."""
+    lay, pm, image = _grid_problem()
+    out = []
+    for kw in ({}, {"history_selection": "random"}):
+        torch.manual_seed(5)
+        out.append(cb.run_checkerboard(image, lay, pm, FLUX, 3, 4, w=1, r=2, w_processed=2, **kw, **SMC_KWARGS)[:2])  # fmt: skip
+    assert torch.equal(out[0][0], out[1][0]) and torch.equal(out[0][1], out[1][1])
