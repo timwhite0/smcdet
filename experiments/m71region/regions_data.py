@@ -161,14 +161,24 @@ def stars_near(rect, reach, version="law"):
 
 
 def simulate(
-    rect, world, seed, params, model, noiseless=False, sky=None, sat_by_mask=False
+    rect,
+    world,
+    seed,
+    params,
+    model,
+    noiseless=False,
+    sky=None,
+    sat_by_mask=False,
+    min_flux=None,
 ):
     """An image of the region's catalog under a world's assumptions.
 
     noiseless: return the expected image. sky: the pipeline sky over the
     region (default: read from the frame; needed when the region leaves it).
     sat_by_mask: which stars are saturated follows the pipeline's flags (the
-    new preparation's rule) instead of V < 14 (the deployed one's)."""
+    new preparation's rule) instead of V < 14 (the deployed one's).
+    min_flux: leave out every unsaturated star fainter than this (r
+    nanomaggies), wherever it is, with all its light."""
     sw = WORLDS[world]
     r0, r1, c0, c1 = rect
     H, W = r1 - r0, c1 - c0
@@ -181,6 +191,10 @@ def simulate(
         sl, _ = saturated_table(model)
         fr = locs + np.array([r0, c0])
         sat = (np.abs(fr[:, None, :] - sl[None]).max(-1) < 1e-6).any(1) if len(sl) else np.zeros(len(fr), bool)  # fmt: skip
+    if min_flux is not None:
+        bright = sat | (f >= min_flux)
+        st = {k: v[bright] for k, v in st.items()}
+        locs, f, sat = locs[bright], f[bright], sat[bright]
     P = common.LATENT_PAD
     ring = (locs[:, 0] > -P) & (locs[:, 0] < H + P) & (locs[:, 1] > -P) & (locs[:, 1] < W + P)  # fmt: skip
     modelled = ~sat & ring & (f * to_dep >= params["flux_lower"])
@@ -426,17 +440,23 @@ def frame_padded(rect, model, params, pad=PAD, allow_target=False):
 
 
 def build_new(
-    name, rect, world=None, seed=0, allow_target=False, params_name="params_r"
+    name,
+    rect,
+    world=None,
+    seed=0,
+    allow_target=False,
+    params_name="params_r",
+    min_flux=None,
 ):
     """A dataset prepared for the new model (real image, or a simulated world
-    rendered with its surroundings)."""
+    rendered with its surroundings; min_flux as in simulate)."""
     check_rect(rect, allow_target)
     model = pixel_model()
     params = common.load_params(params_name)
     old = common.load_params("params_broken")
     image, sky, sat, bad = frame_padded(rect, model, old, allow_target=allow_target)
     if world is not None:
-        image = simulate(padded(rect), world, seed, old, world_model(), sky=sky, sat_by_mask=True).astype(np.float64)  # fmt: skip
+        image = simulate(padded(rect), world, seed, old, world_model(), sky=sky, sat_by_mask=True, min_flux=min_flux).astype(np.float64)  # fmt: skip
     sl, sf = saturated_table(model)
     origin = np.array([rect[0] - PAD, rect[2] - PAD], dtype=np.float64)
     valid, fixed, level, info = new_prep(image, sky, sat, bad, model, sl - origin, sf)
