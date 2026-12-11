@@ -909,7 +909,7 @@ def clf_figure(config, S, path):
     plt.close(fig)
 
 
-def detection_map(o, path, num_catalogs=300):
+def detection_map(o, path, num_catalogs=300, title=True):
     import matplotlib
 
     matplotlib.use("Agg")
@@ -963,10 +963,11 @@ def detection_map(o, path, num_catalogs=300):
         if o["config"]["oracle"]
         else "checkerboard"
     )
-    ax.set_title(
-        f"{kind}, {tile}-px tiles, image {o['index']}: true sources (orange rings) and\nsources of {num_catalogs} posterior catalogs (blue); marker size grows with flux",
-        fontsize=10,
-    )
+    if title:
+        ax.set_title(
+            f"{kind}, {tile}-px tiles, image {o['index']}: true sources (orange rings) and\nsources of {num_catalogs} posterior catalogs (blue); marker size grows with flux",
+            fontsize=10,
+        )
     fig.tight_layout()
     fig.savefig(path, dpi=130)
     plt.close(fig)

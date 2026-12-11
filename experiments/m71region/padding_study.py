@@ -199,7 +199,9 @@ def watch(config, interval=30.0, once=False):
         time.sleep(interval)
 
 
-def table(figure=True):
+def table(figure=True, paper=None):
+    """paper: a path; the comparison figure is then drawn for the manuscript
+    (no title, the study's configurations only, padding spelled out)."""
     per = {}
     every = ([CURRENT] if CURRENT else []) + CONFIGS
     for c in every:
@@ -367,6 +369,8 @@ def table(figure=True):
     import matplotlib.pyplot as plt
 
     panels = [("bias_edge", "count bias per 8x8 region\nat the image edge", 0.0), ("bias_interior", "count bias per 8x8 region\naway from the image edge", 0.0), ("count_cov90", "coverage of 90% intervals\nsource count", 0.9), ("flux_cov90", "coverage of 90% intervals\ntotal flux", 0.9), ("count_ratio", "posterior / true sources\nmagnitude 19-23", 1.0), ("prec_minus_rec", "precision - recall", 0.0), ("seconds", "seconds per image", None)]  # fmt: skip
+    if paper:
+        names = [c for c in names if c != CURRENT]
     fig, axes = plt.subplots(1, len(panels), figsize=(2.75 * len(panels), 0.42 * len(names) + 1.9), sharey=True)  # fmt: skip
     ys = list(range(len(names)))[::-1]
     for ax, (k, title, ref) in zip(axes, panels):
@@ -379,7 +383,11 @@ def table(figure=True):
         ax.set_title(title, fontsize=9, color="#33363d")
         ax.set_ylim(-0.6, len(names) - 0.4)
         ax.grid(axis="y", color="#e6e6e6", lw=0.6)
-    axes[0].set_yticks(ys, [label(c) for c in names], fontsize=9)
+    axes[0].set_yticks(ys, [label(c).replace("ipad", "image padding").replace("lpad", "latent padding") if paper else label(c) for c in names], fontsize=9)  # fmt: skip
+    if paper:
+        fig.tight_layout()
+        fig.savefig(paper, dpi=170)
+        return
     fig.suptitle(f"{title}: {n} new-model synthetic images, 64x64 (error bars: 2 standard errors over images)", fontsize=10)  # fmt: skip
     fig.tight_layout()
     os.makedirs(FIGS, exist_ok=True)
