@@ -34,7 +34,8 @@ from common import load_params  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NAME = "new_real_target"
-CONFIG = "S40_t16_i4_l8"
+from study import OFFICIAL as CONFIG  # noqa: E402
+
 DEV = ("new_real_dense", "new_real_sparse")
 
 

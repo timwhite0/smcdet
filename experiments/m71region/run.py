@@ -113,6 +113,7 @@ def main():
         fixed_light=fixed,
         num_sweeps=args.sweeps,
         **SMC_DEFAULTS,
+        history_selection="random",  # as when these runs were made
     )
     if dev.type == "cuda":
         torch.cuda.synchronize(dev)

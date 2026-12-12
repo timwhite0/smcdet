@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Profile the checkerboard on a misspecification-study dataset.
 
-    profile_sampler.py NAME --gpu G [--config S40_t16_i4_l8] [--tag T]
+    profile_sampler.py NAME --gpu G [--config NAME] [--tag T]
                        [--no-profile] [--max-iters X] [--torch-profiler]
 
 Runs exactly what misspec_run.py runs (same seed, so the catalogs are the
@@ -64,7 +64,7 @@ def gpu_sampler(gpu, stop, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
-    ap.add_argument("--config", default="S40_t16_i4_l8")
+    ap.add_argument("--config", default=study.OFFICIAL)
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tag", default="")

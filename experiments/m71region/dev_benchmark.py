@@ -50,7 +50,8 @@ import misspec_eval as me  # noqa: E402
 import regions_data as rd  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = "S40_t16_i4_l8"
+from study import OFFICIAL as CONFIG  # noqa: E402
+
 SIZE, SIM_SEED = 64, 1
 # offsets (row, col) of the chunks within each region: multiples of 32, so
 # tiles and checkerboard colors coincide with the full-region run's

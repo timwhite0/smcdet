@@ -17,7 +17,7 @@ new images drawn from the 40-slot prior (s40_syn_<k>; the slot prior reaches
 each configuration next to its 80-slot result from the padding study, which
 is on different images (unpaired).
 
-Final evaluation (--study final): the chosen configuration (S40_t16_i4_l8) on
+Final evaluation (--study final): the chosen configuration (study.OFFICIAL) on
 32 held-out images from the same 40-slot prior (final_syn_<k>, seeds
 3000-3031). `watch` scores each run as it finishes and redraws the manuscript
 figures (results/figures/final_syn/ms_<config>_*.png, a detection map per
@@ -46,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import evaluate as ev  # noqa: E402
 import misspec_eval as me  # noqa: E402
 import regions_data as rd  # noqa: E402
+from study import OFFICIAL  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNS = os.path.join(HERE, "results", "misspec_runs")
@@ -87,7 +88,7 @@ def use(study):
         STUDY, PREFIX = "final", "final_syn"
         OUT = os.path.join(HERE, "results", "misspec", "final")
         FIGS = os.path.join(HERE, "results", "figures", "final_syn")
-        CONFIGS, CURRENT, REFERENCE = ["S40_t16_i4_l8"], None, "S40_t16_i4_l8"
+        CONFIGS, CURRENT, REFERENCE = [OFFICIAL], None, OFFICIAL
         IMAGES = list(range(32))
         MAPS = tuple(IMAGES)
 

@@ -40,7 +40,8 @@ from common import load_params, make_pixel_model, render_catalog  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIGS = os.path.join(HERE, "results", "figures", "manuscript")
-CONFIG = "S40_t16_i4_l8"
+from study import OFFICIAL as CONFIG  # noqa: E402
+
 INK, GREY, BLUE, ORANGE = "#33373d", "#666666", "#2f6fb0", "#c8642a"
 TILE = 16
 

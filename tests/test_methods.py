@@ -320,11 +320,11 @@ def test_history_selection_per_group_keeps_every_history():
     assert total["random"] < total["per_group"]
 
 
-def test_history_selection_default_is_unchanged():
-    """The default reproduces a run made with the option spelled out."""
+def test_history_selection_default_is_per_group():
+    """The default is one history per group."""
     lay, pm, image = _grid_problem()
     out = []
-    for kw in ({}, {"history_selection": "random"}):
+    for kw in ({}, {"history_selection": "per_group"}):
         torch.manual_seed(5)
         out.append(cb.run_checkerboard(image, lay, pm, FLUX, 3, 4, w=1, r=2, w_processed=2, **kw, **SMC_KWARGS)[:2])  # fmt: skip
     assert torch.equal(out[0][0], out[1][0]) and torch.equal(out[0][1], out[1][1])

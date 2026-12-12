@@ -74,6 +74,11 @@ CONFIGS = dict(
 # temperature (smcdet.tempered rw_scale="fisher"), capped at the baseline
 # scales (f) or at wider ones (fw).
 FISHER = dict(rw_scale="fisher")
+# the configuration of the paper's results: tile 16, image padding 4, latent
+# padding 8, 40 slots per tile, 50 histories x 50 particles, 10 sweeps, one
+# history per group (defined below)
+OFFICIAL = "S40H_t16_i4_l8_k50m50"
+
 FISHER_WIDE = dict(rw_scale="fisher", locs_stdev=1.0, fluxes_stdev=1.0)
 CONFIGS.update(
     O_t8_f=_cfg(tile=8, r=4, oracle=True, groups=10, smc=FISHER),
@@ -256,7 +261,8 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
             image, layout, pm, flux_kwargs(params),
             cfg["groups"], cfg["per_group"], w=cfg["w"], r=cfg["r"],
             w_processed=cfg.get("w_processed"), **common,
-            **({"history_selection": cfg["history_selection"]} if "history_selection" in cfg else {}),
+            # configurations from before the option existed drew at random
+            history_selection=cfg.get("history_selection", "random"),
         )  # fmt: skip
     torch.cuda.synchronize(dev)
     seconds = time.perf_counter() - start

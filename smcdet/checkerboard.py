@@ -866,7 +866,7 @@ def run_checkerboard(
     tiles_per_batch=None,
     valid=None,
     fixed_light=None,
-    history_selection="random",
+    history_selection="per_group",
     **smc_kwargs,
 ):
     """Grouped conditional checkerboard SMC on a grid of tiles.
@@ -880,9 +880,10 @@ def run_checkerboard(
       - Histories: for each color after the first, K global histories (joint
         catalogs of all earlier tiles) are drawn once, and group k of every
         tile of the color is conditioned on history k. history_selection
-        "random" draws them at random from all K * M catalogs; "per_group"
-        draws one from each of the K groups from the third color on, so the
-        earlier tiles keep K distinct draws (see _select_histories; the first
+        "per_group" (the default) draws one from each of the K groups from
+        the third color on, so the earlier tiles keep K distinct draws;
+        "random" draws them at random from all K * M catalogs, as runs made
+        before the option existed did (see _select_histories; the first
         color is a single population, so the second color's histories are
         drawn at random from it either way). Within group k, the M
         particles of different tiles are paired after independent random

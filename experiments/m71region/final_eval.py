@@ -25,7 +25,8 @@ import regions_data as rd  # noqa: E402
 from common import load_params  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = "S40_t16_i4_l8"
+from study import OFFICIAL as CONFIG  # noqa: E402
+
 NUM, SEED0, SHAPE = 32, 3000, (64, 64)
 SLOT_DENSITY, LATENT_PAD = 10 / 64, 12
 DEV = ("new_real_dense", "new_real_sparse")

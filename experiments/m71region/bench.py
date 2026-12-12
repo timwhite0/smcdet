@@ -105,6 +105,7 @@ def main():
         r=args.r,
         profile=args.profile,
         **smc,
+        history_selection="random",  # as when these runs were made
     )
     torch.cuda.synchronize(dev)
     seconds = time.perf_counter() - start

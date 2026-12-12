@@ -33,7 +33,8 @@ import padding_study as ps  # noqa: E402
 from smcdet.checkerboard import checkerboard_color  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = "S40_t16_i4_l8"
+from study import OFFICIAL as CONFIG  # noqa: E402
+
 LEVELS = torch.linspace(0.05, 0.95, 19, dtype=torch.float64)
 INK, GREY = "#33373d", "#666666"
 # sampling order is ordered: one hue, light (sampled first) to dark (last)

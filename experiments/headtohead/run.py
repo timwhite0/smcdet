@@ -142,6 +142,7 @@ def main():
             w_processed=v.w_processed,
             tiles_per_batch=v.get("tiles_per_batch"),  # default: whole color
             **sk,
+            history_selection="random",  # as when these runs were made
         )
     else:
         raise ValueError(args.method)

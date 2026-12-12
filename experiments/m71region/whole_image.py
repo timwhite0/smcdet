@@ -2,7 +2,7 @@
 """Whole-image tempered SMC (no tiling) on a misspecification-study dataset,
 for comparison with the checkerboard.
 
-    whole_image.py NAME --gpu G [--config S40_t16_i4_l8] [--particles 2500]
+    whole_image.py NAME --gpu G [--config NAME] [--particles 2500]
 
 One particle system over all slots of the layout the checkerboard
 configuration uses (same cells, slot prior, latent padding at the image edge,
@@ -57,7 +57,7 @@ class LoggedSMC(TemperedSMC):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
-    ap.add_argument("--config", default="S40_t16_i4_l8")
+    ap.add_argument("--config", default=study.OFFICIAL)
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--particles", type=int, default=2500)
