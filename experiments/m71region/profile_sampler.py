@@ -102,6 +102,7 @@ def main():
             image, layout, pm, flux_kwargs(params), cfg["groups"], cfg["per_group"],
             w=cfg["w"], r=cfg["r"], w_processed=cfg.get("w_processed"),
             tiles_per_batch=cfg.get("tiles_per_batch"), profile=not args.no_profile,
+            history_selection=cfg.get("history_selection", "random"),
             **smc, **extra,
         )  # fmt: skip
 

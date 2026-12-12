@@ -9,6 +9,8 @@ particles); every other arm is compared with it.
 selection: K histories drawn at random (S40_t16_i4_l8) against the reference.
 split: the same 2,500 catalogs as 50 x 50 and 100 x 25, with the random
 selection alongside.
+budget: 50 x 50, and three ways to spend twice the cost: 20 sweeps at 25 x
+100, 20 sweeps at 50 x 50, and 50 x 100.
 
 Prints, for both: distinct draws per tile by colour, coverage of the count
 and total flux of 8 x 8 regions by colour (ranks as in the manuscript's
@@ -36,8 +38,27 @@ import padding_study as ps  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OLD, REF = "S40_t16_i4_l8", "S40H_t16_i4_l8"
-NAMES = {OLD: "25 x 100, random", REF: "25 x 100", REF + "_k50m50": "50 x 50", REF + "_k100m25": "100 x 25"}  # fmt: skip
-ARMS = {"selection": [REF, OLD], "split": [REF, REF + "_k50m50", REF + "_k100m25", OLD]}  # fmt: skip
+NAMES = {
+    OLD: "25 x 100, random",
+    REF: "25 x 100",
+    REF + "_k50m50": "50 x 50",
+    REF + "_k100m25": "100 x 25",
+    REF + "_s20": "25 x 100, 20 sweeps",
+    REF + "_k50m50_s20": "50 x 50, 20 sweeps",
+    REF + "_k50m100": "50 x 100",
+}
+ARMS = {
+    "selection": [REF, OLD],
+    "split": [REF, REF + "_k50m50", REF + "_k100m25", OLD],
+    # 10 sweeps unless marked; the last three cost twice the first two
+    "budget": [
+        REF,
+        REF + "_k50m50",
+        REF + "_s20",
+        REF + "_k50m50_s20",
+        REF + "_k50m100",
+    ],  # fmt: skip
+}
 
 
 def one(config, k):
@@ -54,6 +75,7 @@ def one(config, k):
     t["seconds"], t["memory"] = o["seconds"], o["peak_memory_gb"]
     t["iters"] = max(x["num_iters"] for x in o["diagnostics"])
     t["flux_error"] = flux_error(o)
+    t["steps"], t["accept"] = schedule(o)
     return t
 
 
@@ -68,6 +90,27 @@ def flux_error(o):
     d, tr = ev.unit_tables(o, 8)["flux"]
     m = tr > 1
     return ((d.double().mean(0)[m] - tr[m]).abs() / tr[m]).median().item()
+
+
+def schedule(o):
+    """Per colour: the median over SMC runs of the number of tempering steps,
+    and the mean acceptance rate while the exponent is below 0.01, between
+    0.01 and 1, and at 1 (runs that wait for the slowest of their batch).
+    None for runs made before these were saved."""
+    if "taus" not in o["diagnostics"][0] or o["diagnostics"][0]["taus"] is None:
+        return None, None
+    steps, acc = {}, {}
+    for d in o["diagnostics"]:
+        t, a = d["taus"].double(), d["acceptance"].double()
+        c = d["color"]
+        # iteration i is mutated at the exponent reached before it, t[i]
+        at = t[: a.shape[0]]
+        steps.setdefault(c, []).append((t < 1).sum(0).double())
+        for name, m in (("early", at < 0.01), ("late", (at >= 0.01) & (at < 1)), ("final", at >= 1)):  # fmt: skip
+            acc.setdefault((c, name), []).append(a[m])
+    steps = {c: torch.cat(v).median().item() for c, v in steps.items()}
+    acc = {k: (torch.cat(v).mean().item() if sum(len(x) for x in v) else float("nan")) for k, v in acc.items()}  # fmt: skip
+    return steps, acc
 
 
 def main():
@@ -137,6 +180,16 @@ def main():
     row("peak memory (GB)", lambda r: r["memory"], 2)
     row("tempering steps (largest)", lambda r: r["iters"], 1)
 
+    have = [c for c in arms if all(r["steps"] is not None for r in R[c])]
+    if have:
+        print("\ntempering and mixing (arms that saved them); mean over images")
+        print(f"  {'':46s}" + "".join(f"{NAMES[c]:>22s}" for c in have))
+        for k in range(4):
+            print(f"  {'steps to finish (median run), ' + cc.ORDER[k]:46s}" + "".join(f"{mean_se([r['steps'][k] for r in R[c]])[0]:22.1f}" for c in have))  # fmt: skip
+        for name, lab in (("early", "exponent < 0.01"), ("late", "exponent 0.01 to 1"), ("final", "at exponent 1")):  # fmt: skip
+            for k in range(4):
+                print(f"  {'acceptance, ' + lab + ', ' + cc.ORDER[k]:46s}" + "".join(f"{mean_se([r['accept'][(k, name)] for r in R[c]])[0]:22.3f}" for c in have))  # fmt: skip
+
     fig, axes = plt.subplots(2, len(arms), figsize=(4.9 * len(arms), 9.8), sharex=True, sharey=True, squeeze=False)  # fmt: skip
     for j, c in enumerate(arms):
         S = cc.pool([{k: v for k, v in r.items() if k in ("count", "flux", "col", "distinct", "col16")} for r in R[c]])  # fmt: skip
@@ -159,7 +212,7 @@ def main():
             if j == 0:
                 ax.set_ylabel("empirical coverage", fontsize=9.5, color=cc.INK)
             ax.legend(frameon=False, fontsize=7.5, loc="upper left", title="tile colour", title_fontsize=7.5)  # fmt: skip
-    fig.suptitle(f"Histories x particles per history on {n} synthetic images (one history per group unless marked random)", fontsize=11, color=cc.INK)  # fmt: skip
+    fig.suptitle(f"Histories x particles per history on {n} synthetic images (one history per group unless marked random; 10 sweeps unless marked)", fontsize=11, color=cc.INK)  # fmt: skip
     fig.tight_layout()
     path = os.path.join(HERE, "results", "figures", f"history_{args.arms}_test.png")
     fig.savefig(path, dpi=140)
