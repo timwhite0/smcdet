@@ -11,6 +11,8 @@ split: the same 2,500 catalogs as 50 x 50 and 100 x 25, with the random
 selection alongside.
 budget: 50 x 50, and three ways to spend twice the cost: 20 sweeps at 25 x
 100, 20 sweeps at 50 x 50, and 50 x 100.
+padding: 50 x 50 with 20 sweeps at image padding 4 and at image padding 0,
+with the first paper figures' settings alongside.
 
 Prints, for both: distinct draws per tile by colour, coverage of the count
 and total flux of 8 x 8 regions by colour (ranks as in the manuscript's
@@ -46,6 +48,7 @@ NAMES = {
     REF + "_s20": "25 x 100, 20 sweeps",
     REF + "_k50m50_s20": "50 x 50, 20 sweeps",
     REF + "_k50m100": "50 x 100",
+    "S40H_t16_i0_l8_k50m50_s20": "same, image padding 0",
 }
 ARMS = {
     "selection": [REF, OLD],
@@ -58,6 +61,9 @@ ARMS = {
         REF + "_k50m50_s20",
         REF + "_k50m100",
     ],  # fmt: skip
+    # 50 x 50 with 20 sweeps: image padding 4 against 0, and the settings of
+    # the first paper figures (25 x 100, 10 sweeps, random selection)
+    "padding": [REF + "_k50m50_s20", "S40H_t16_i0_l8_k50m50_s20", OLD],
 }
 
 
@@ -173,7 +179,7 @@ def main():
     def ratio(key):
         return lambda r: r["scalars"][key][0] / r["scalars"][key][1]
 
-    for key, lab in (("bias_edge", "count bias per 8 x 8 region, edge"), ("bias_interior", "count bias per 8 x 8 region, interior"), ("count_ratio", "posterior / true count, mag 19-23"), ("precision", "precision"), ("recall", "recall")):  # fmt: skip
+    for key, lab in (("bias_edge", "count bias per 8 x 8 region, edge"), ("bias_interior", "count bias per 8 x 8 region, interior"), ("count_ratio", "posterior / true count, mag 19-23"), ("boundary_near", "posterior / true < 2 px of a tile boundary"), ("boundary_far", "posterior / true >= 2 px from one"), ("precision", "precision"), ("recall", "recall")):  # fmt: skip
         row(lab, ratio(key))
     row("flux error (median relative, > 1 nmgy)", lambda r: r["flux_error"], 4)
     row("seconds per image", lambda r: r["seconds"], 0)
