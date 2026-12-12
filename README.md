@@ -34,7 +34,7 @@ uv sync
 
 | Path | Contents |
 |---|---|
-| `smcdet/` | The package. `checkerboard.py` holds the checkerboard sampler (`run_checkerboard`), `tempered.py` the tempered SMC sampler run on each tile, and `prior.py`, `images.py`, `kernel.py` and `distributions.py` the prior, the pixel model, the Metropolis–Hastings moves and the flux distributions. |
+| `smcdet/` | The package. `checkerboard.py` holds the checkerboard sampler (`run_checkerboard`); `tempered.py` the tempered SMC sampler run on each tile, with its pixel model and Metropolis–Hastings moves; `cells.py` the layout of source slots; `prior.py` and `distributions.py` the catalog prior and flux distributions. |
 | `experiments/m71region/` | The experiments of the manuscript (see below). |
 | `tests/` | Unit tests. Run them with `python -m pytest tests`. |
 | `manuscript/` | The LaTeX source of the manuscript. |
