@@ -95,9 +95,10 @@ def use(study):
 def label(c):
     if c == CURRENT:
         return "current (16; 4/8; 8, edge 4)"
-    kind, t, i, lp = c.split("_")
-    slots = ", 40 slots" if kind == "S40" else ""
-    return f"tile {t[1:]}, ipad {i[1:]}, lpad {lp[1:]}{slots}"
+    kind, t, i, lp, *rest = c.split("_")
+    slots = ", 40 slots" if kind.startswith("S40") else ""
+    extra = "".join(", " + r for r in rest)  # e.g. k50m50, s20
+    return f"tile {t[1:]}, ipad {i[1:]}, lpad {lp[1:]}{slots}{extra}"
 
 
 def load(config, k):

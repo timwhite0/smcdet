@@ -13,6 +13,7 @@ budget: 50 x 50, and three ways to spend twice the cost: 20 sweeps at 25 x
 100, 20 sweeps at 50 x 50, and 50 x 100.
 padding: 50 x 50 with 20 sweeps at image padding 4 and at image padding 0,
 with the first paper figures' settings alongside.
+sweeps: 50 x 50 at image padding 4 and 0, each with 20 and with 10 sweeps.
 
 Prints, for both: distinct draws per tile by colour, coverage of the count
 and total flux of 8 x 8 regions by colour (ranks as in the manuscript's
@@ -49,6 +50,7 @@ NAMES = {
     REF + "_k50m50_s20": "50 x 50, 20 sweeps",
     REF + "_k50m100": "50 x 100",
     "S40H_t16_i0_l8_k50m50_s20": "same, image padding 0",
+    "S40H_t16_i0_l8_k50m50": "50 x 50, image padding 0",
 }
 ARMS = {
     "selection": [REF, OLD],
@@ -64,6 +66,13 @@ ARMS = {
     # 50 x 50 with 20 sweeps: image padding 4 against 0, and the settings of
     # the first paper figures (25 x 100, 10 sweeps, random selection)
     "padding": [REF + "_k50m50_s20", "S40H_t16_i0_l8_k50m50_s20", OLD],
+    # image padding 4 and 0 at 20 and at 10 sweeps, all 50 x 50
+    "sweeps": [
+        REF + "_k50m50_s20",
+        REF + "_k50m50",
+        "S40H_t16_i0_l8_k50m50_s20",
+        "S40H_t16_i0_l8_k50m50",
+    ],  # fmt: skip
 }
 
 

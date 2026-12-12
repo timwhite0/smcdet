@@ -4,7 +4,8 @@
     target_compare.py
 
 For each run of the target that exists (the first run, and the reruns with
-one history per group, 50 x 50 and 20 sweeps at image padding 0 and 4): the
+one history per group and 50 x 50, with 20 and with 10 sweeps, at image
+padding 0 and 4): the
 pre-specified criteria against the colour-law truth and the capped truth
 (standard errors over 32 x 32 blocks), the count ratio by magnitude, coverage
 by tile colour, and, as a labelled post-hoc sensitivity analysis, flux
@@ -45,6 +46,16 @@ RUNS = (
         "new_real_target_S40H_t16_i4_l8_k50m50_s20_s0",
         "target_i4_k50m50_s20",
     ),  # fmt: skip
+    (
+        "50 x 50, 10 sweeps, per group, image padding 0",
+        "new_real_target_S40H_t16_i0_l8_k50m50_s0",
+        "target_i0_k50m50",
+    ),
+    (
+        "50 x 50, 10 sweeps, per group, image padding 4",
+        "new_real_target_S40H_t16_i4_l8_k50m50_s0",
+        "target_i4_k50m50",
+    ),
 )
 
 
