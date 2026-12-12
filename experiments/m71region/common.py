@@ -17,8 +17,11 @@ from astropy.wcs import WCS
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
 
-HUBBLE = "/data/scratch/twhit/m71/hlsp_acsggct_hst_acs-wfc_ngc6838_r.rdviq.cal.adj.zpt"
-FRAME = "/data/scratch/twhit/m71/6895/3/52/frame-r-006895-3-0052.fits"
+# the downloaded SDSS files and Hubble catalog (see the README); set
+# SMCDET_M71_DATA to the folder that holds them
+M71_DATA = os.environ.get("SMCDET_M71_DATA", "/data/scratch/twhit/m71")
+HUBBLE = os.path.join(M71_DATA, "hlsp_acsggct_hst_acs-wfc_ngc6838_r.rdviq.cal.adj.zpt")
+FRAME = os.path.join(M71_DATA, "6895", "3", "52", "frame-r-006895-3-0052.fits")
 OLD_PARAMS = os.path.join(HERE, "..", "m71", "data", "params.pkl")
 TARGET_IMAGE = os.path.join(HERE, "..", "m71", "data", "full_image.pt")
 

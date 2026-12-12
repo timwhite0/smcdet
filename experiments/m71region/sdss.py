@@ -22,7 +22,7 @@ from astropy.io import fits
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
 
-DIR = "/data/scratch/twhit/m71/6895/3/52"
+DIR = os.path.join(os.environ.get("SMCDET_M71_DATA", "/data/scratch/twhit/m71"), "6895", "3", "52")  # fmt: skip
 FRAME = os.path.join(DIR, "frame-r-006895-3-0052.fits")
 PSFIELD = os.path.join(DIR, "psField-006895-3-0052.fits")
 FPM = os.path.join(DIR, "fpM-006895-r3-0052.fits")

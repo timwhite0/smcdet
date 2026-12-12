@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Run the sampler on misspecification-study datasets (regions_data.py).
 
-    misspec_run.py NAME [NAME ...] --gpu G [--config C4_fw] [--seed 0]
+    misspec_run.py NAME [NAME ...] --gpu G [--config NAME] [--seed 0]
 
 writes results/misspec_runs/NAME_CONFIG_sSEED.pt for each dataset.
 """
@@ -26,7 +26,7 @@ OUT = os.path.join(HERE, "results", "misspec_runs")
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="+")
-    ap.add_argument("--config", default="C4_fw")
+    ap.add_argument("--config", default=study.OFFICIAL)
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
