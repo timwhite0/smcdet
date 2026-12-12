@@ -31,3 +31,4 @@ experiments/headtohead/logs/
 experiments/headtohead/results32/
 experiments/**/data32/
 experiments/m71region/results/
+experiments/m71region/logs/
