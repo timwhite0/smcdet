@@ -155,6 +155,11 @@ CONFIGS["S40H_t16_i4_l8"] = _padding(16, 4, 8, slot_density=10 / 64, history_sel
 # particles per history (the reference is 25 x 100)
 for _k, _m in ((50, 50), (100, 25)):
     CONFIGS[f"S40H_t16_i4_l8_k{_k}m{_m}"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=_k, per_group=_m)  # fmt: skip
+# Twice the cost: twice the MH sweeps per SMC iteration (25 x 100 and 50 x 50)
+# or twice the catalogs (50 x 100)
+for _n in ("S40H_t16_i4_l8", "S40H_t16_i4_l8_k50m50"):
+    CONFIGS[_n + "_s20"] = dict(CONFIGS[_n], smc=dict(CONFIGS[_n]["smc"], num_sweeps=20))  # fmt: skip
+CONFIGS["S40H_t16_i4_l8_k50m100"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=50, per_group=100)  # fmt: skip
 
 
 def flatten(locs, fluxes):
@@ -259,7 +264,7 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
         diagnostics=[
             {
                 k: x[k]
-                for k in ("stage", "color", "seconds", "num_iters", "cap_hit", "cost", "batch_size")
+                for k in ("stage", "color", "seconds", "num_iters", "cap_hit", "cost", "batch_size", "tiles", "taus", "acceptance")
             }
             for x in diag
         ],

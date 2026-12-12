@@ -812,6 +812,11 @@ def _run_tile_batch(
         batch_size=len(ts) * B1,
         timers=dict(getattr(smc, "timers", {})),
         stats=list(getattr(smc, "stats_history", [])),
+        # per SMC run of the batch (tile q, group k -> column q * B1 + k):
+        # the tempering exponent before and after each iteration, and the MH
+        # acceptance rate (all moves, per slot update) in each iteration
+        taus=_stack_history(smc, "tau_history"),  # [num_iters + 1, batch]
+        acceptance=_stack_history(smc, "acceptance_history"),  # [num_iters, batch]
         cap_hit=[
             _cap_hit(spec[t]["own"], fluxes[q * B1 : (q + 1) * B1, :, : d_owns[q]])
             for q, t in enumerate(ts)
@@ -820,6 +825,13 @@ def _run_tile_batch(
         else None,
     )
     return locs, fluxes, d_owns, diag
+
+
+def _stack_history(smc, name):
+    """A sampler's per-iteration record as one CPU tensor [iterations, batch];
+    None if the sampler has none (no iterations, or a stand-in in tests)."""
+    history = getattr(smc, name, None)
+    return torch.stack(history).cpu() if history else None
 
 
 def _select_histories(K, M, per_group):
