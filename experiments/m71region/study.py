@@ -160,6 +160,13 @@ for _k, _m in ((50, 50), (100, 25)):
 for _n in ("S40H_t16_i4_l8", "S40H_t16_i4_l8_k50m50"):
     CONFIGS[_n + "_s20"] = dict(CONFIGS[_n], smc=dict(CONFIGS[_n]["smc"], num_sweeps=20))  # fmt: skip
 CONFIGS["S40H_t16_i4_l8_k50m100"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=50, per_group=100)  # fmt: skip
+# 50 x 50 with 20 sweeps and no image padding (half the cost of image padding 4)
+CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
+    _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),
+    groups=50,
+    per_group=50,
+    smc=dict(FISHER_WIDE, num_sweeps=20),
+)
 
 
 def flatten(locs, fluxes):
