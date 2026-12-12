@@ -2,7 +2,11 @@
 """Manuscript figures under the final model that the scoring scripts do not
 draw: detection maps without titles and the appendix figures.
 
+    paper_figures.py main        synth_* and m71_* (counts, coverage, matching,
+                                 magbins), redrawn by the scoring scripts
     paper_figures.py maps        synth_map.png, m71_map.png
+    paper_figures.py settings    appdx_synth_settings.png (image padding and
+                                 sweeps at the final particle split)
     paper_figures.py tiling      appdx_synth_tiling.png (the padding study)
     paper_figures.py priorpred   appdx_m71_priorpred.png (target against images
                                  simulated from the fitted model and prior)
@@ -64,6 +68,31 @@ def tiling():
     import padding_study as ps
 
     ps.table(figure=True, paper=os.path.join(FIGS, "appdx_synth_tiling.png"))
+
+
+def settings():
+    import padding_study as ps
+
+    ps.use("settings")
+    ps.table(figure=True, paper=os.path.join(FIGS, "appdx_synth_settings.png"))
+
+
+def main_figures():
+    """The figures the scoring scripts draw, redrawn for the paper's
+    configuration and written under the manuscript's names."""
+    import shutil
+    import subprocess
+
+    import padding_study as ps
+
+    ps.use("final")
+    ps.score(CONFIG)  # from the cache of per-image metrics; redraws
+    tag = "target_official"
+    subprocess.run([sys.executable, os.path.join(HERE, "real_eval.py"), f"new_real_target_{CONFIG}_s0", "--name", f"{tag}_law", "--truth", "law", "--no-maps"], check=True)  # fmt: skip
+    for kind in ("counts", "coverage", "matching", "magbins"):
+        shutil.copyfile(os.path.join(HERE, "results", "figures", "final_syn", f"ms_{CONFIG}_{kind}.png"), os.path.join(FIGS, f"synth_{kind}.png"))  # fmt: skip
+        shutil.copyfile(os.path.join(HERE, "results", "figures", "real", f"ms_{tag}_law_{kind}.png"), os.path.join(FIGS, f"m71_{kind}.png"))  # fmt: skip
+    print("wrote synth_* and m71_* (counts, coverage, matching, magbins)")
 
 
 def tiles(x):
@@ -258,13 +287,17 @@ def conversion(pkl):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["maps", "tiling", "priorpred", "fluxprior", "conversion"])  # fmt: skip
+    ap.add_argument("what", choices=["main", "maps", "tiling", "settings", "priorpred", "fluxprior", "conversion"])  # fmt: skip
     ap.add_argument("pkl", nargs="?")
     ap.add_argument("--num", type=int, default=20)
     args = ap.parse_args()
     os.makedirs(FIGS, exist_ok=True)
     torch.set_num_threads(4)
-    if args.what == "maps":
+    if args.what == "main":
+        main_figures()
+    elif args.what == "settings":
+        settings()
+    elif args.what == "maps":
         maps()
     elif args.what == "tiling":
         tiling()

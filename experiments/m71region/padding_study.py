@@ -73,6 +73,14 @@ MAG_LO, MAG_HI = 19.0, 23.0
 # matching by magnitude: groups of evaluate.MATCH_EDGES bins
 MATCH_GROUPS = (("< 20", 13.0, 20.0), ("20-22", 20.0, 22.0), ("22-24", 22.0, 24.0))
 SLOT_CONFIGS = ["S40_t16_i0_l8", "S40_t16_i4_l4", "S40_t16_i4_l8", "S40_t16_i4_l12"]
+# image padding and sweeps at 50 x 50 with one history per group; the labels
+# of the manuscript figure
+SETTINGS = {
+    "S40H_t16_i0_l8_k50m50": "image padding 0, 10 sweeps",
+    "S40H_t16_i0_l8_k50m50_s20": "image padding 0, 20 sweeps",
+    "S40H_t16_i4_l8_k50m50": "image padding 4, 10 sweeps",
+    "S40H_t16_i4_l8_k50m50_s20": "image padding 4, 20 sweeps",
+}
 
 
 def use(study):
@@ -91,11 +99,21 @@ def use(study):
         CONFIGS, CURRENT, REFERENCE = [OFFICIAL], None, OFFICIAL
         IMAGES = list(range(32))
         MAPS = tuple(IMAGES)
+    if study == "settings":
+        # scored under --study final; this study only tabulates and draws
+        STUDY, PREFIX = "settings", "final_syn"
+        OUT = os.path.join(HERE, "results", "misspec", "final")
+        FIGS = os.path.join(HERE, "results", "figures", "final_syn")
+        CONFIGS, CURRENT, REFERENCE = list(SETTINGS), None, OFFICIAL
+        IMAGES = list(range(32))
+        MAPS = ()
 
 
 def label(c):
     if c == CURRENT:
         return "current (16; 4/8; 8, edge 4)"
+    if STUDY == "settings":
+        return SETTINGS[c]
     kind, t, i, lp, *rest = c.split("_")
     slots = ", 40 slots" if kind.startswith("S40") else ""
     extra = "".join(", " + r for r in rest)  # e.g. k50m50, s20
@@ -259,7 +277,7 @@ def table(figure=True, paper=None):
 
     # --- selection rule
     cand = [c for c in names if c != CURRENT]
-    title = {"padding": "Padding study", "slots": "Slot study (40 slots per 16x16 core, images from the 40-slot prior)", "final": "Final evaluation (held-out images from the 40-slot prior)"}[STUDY]  # fmt: skip
+    title = {"padding": "Padding study", "slots": "Slot study (40 slots per 16x16 core, images from the 40-slot prior)", "final": "Final evaluation (held-out images from the 40-slot prior)", "settings": "Image padding and sweeps at 50 x 50 (held-out images from the 40-slot prior)"}[STUDY]  # fmt: skip
     step1 = [c for c in cand if all(abs(es(c, k)[0]) <= 2 * es(c, k)[1] for k in ("bias_edge", "bias_interior"))]  # fmt: skip
     step2 = []
     for c in step1:
@@ -358,9 +376,10 @@ def table(figure=True, paper=None):
     text = "\n".join(lines)
     print(text)
     os.makedirs(OUT, exist_ok=True)
-    open(os.path.join(OUT, f"table_{n}.md"), "w").write(text + "\n")
+    stem = "settings_table" if STUDY == "settings" else "table"
+    open(os.path.join(OUT, f"{stem}_{n}.md"), "w").write(text + "\n")
     extra = {"vs_80_slots": slot_cmp} if STUDY == "slots" else {}
-    json.dump({c: {k: es(c, k) for k in keys} for c in names} | {"images": images, "step1": step1, "step2": step2, "pick": pick} | extra, open(os.path.join(OUT, f"table_{n}.json"), "w"), indent=1)  # fmt: skip
+    json.dump({c: {k: es(c, k) for k in keys} for c in names} | {"images": images, "step1": step1, "step2": step2, "pick": pick} | extra, open(os.path.join(OUT, f"{stem}_{n}.json"), "w"), indent=1)  # fmt: skip
 
     if not figure:
         return
@@ -400,7 +419,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["score", "table", "watch"])
     ap.add_argument("configs", nargs="*")
-    ap.add_argument("--study", choices=["padding", "slots", "final"], default="padding")
+    ap.add_argument(
+        "--study", choices=["padding", "slots", "final", "settings"], default="padding"
+    )
     args = ap.parse_args()
     use(args.study)
     torch.set_num_threads(4)
