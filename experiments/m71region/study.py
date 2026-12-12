@@ -167,6 +167,12 @@ CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
     per_group=50,
     smc=dict(FISHER_WIDE, num_sweeps=20),
 )
+# the same with 10 sweeps
+CONFIGS["S40H_t16_i0_l8_k50m50"] = dict(
+    _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),
+    groups=50,
+    per_group=50,
+)
 
 
 def flatten(locs, fluxes):
