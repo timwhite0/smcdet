@@ -101,6 +101,9 @@ def main():
     cover = np.asarray(o["A"].multiply(F["calib"][pc][:, None]).sum(0)).ravel()[:n]
     valid = (V < 99) & (S["cat"]["I"] < 99)
     fV = np.where(valid, 10 ** ((22.5 - np.minimum(V, 40)) / 2.5), 0.0)
+    # every catalog star's measurement under this PSF (to study the selection)
+    with open(os.path.join(OUT, "star_fluxes.pkl"), "wb") as f:
+        pickle.dump(dict(flux=flux, se=se, cover=cover, free=o["free"][:n], saturated=T["saturated"][:n], V=V, VI=S["cat"]["VI"], valid=valid, locs=cat_locs, block=S["block"]), f)  # fmt: skip
     tree = spatial.cKDTree(cat_locs)
     base = np.nonzero(valid & (V >= 14.5) & (V < 21) & ~T["saturated"][:n] & (cover > 0.9) & o["free"][:n] & (flux > 0))[0]  # fmt: skip
     keep = []

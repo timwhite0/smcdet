@@ -82,7 +82,10 @@ def robust_poly(x, y, deg, iters=20):
     for _ in range(iters):
         c = np.polyfit(x[keep], y[keep], deg)
         r = y - np.polyval(c, x)
-        keep = np.abs(r) < 3 * mad(r[keep])
+        new = np.abs(r) < 3 * mad(r[keep])
+        if new.sum() <= deg + 1:  # too few left to fit (a resample of few stars)
+            break
+        keep = new
     return c, mad(r[keep]), keep
 
 

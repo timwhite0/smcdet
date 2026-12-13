@@ -26,4 +26,20 @@ DEV = dict(
     sparse=(1016, 1128, 400, 512),  # 112 x 112
 )
 
+# The cluster's centre in the frame: the median position of the catalog's
+# stars with V < 19 (row 924.0, col 213.3).
+CENTRE = (924.0, 213.3)
+
+# Model fitting leaves out the pixels within 200 pixels of the centre, where
+# the catalog has more than 0.3 stars with V < 24 per square pixel (the
+# target has 0.22), and frees the fluxes of stars with V < 21 in the first
+# pass (M71: 23). Both keep the number of free fluxes near 10,000; the fits
+# solve a dense system in them. Chosen from the catalog alone.
+FIT_EXCLUDE = (*CENTRE, 200.0)
+FIRST_PASS_FREE_V = 21.0
+
+# The density falls steeply with distance from the centre, so the prior of a
+# region is fitted from stars at the region's own distances (fit_prior.py).
+PRIOR_CENTRE = CENTRE
+
 DETECTION_MAG = 24.0  # provisional (M71's); set when the prior is fitted
