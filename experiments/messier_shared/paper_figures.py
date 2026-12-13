@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
 from messier_shared import score_runs as me  # noqa: E402
+from messier_shared import study  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared import truth  # noqa: E402
 from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402
@@ -141,7 +142,7 @@ def priorpred(num=20, seed=500):
     real["f"] = tile_sums(t["locs"][det], t["flux"][det], (H, W))[ok]
     sim = dict(q=[], z=[], n=[], f=[])
     for k in range(num):
-        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, slot_density=10 / 64, latent_pad=12)  # fmt: skip
+        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, slot_density=study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY), latent_pad=12)  # fmt: skip
         st = s["truths"]["law"]
         sim["q"].append(tiles(s["image"])[ok].quantile(q, dim=-1).numpy())
         sim["z"].append(residuals(s, params)[valid].numpy())

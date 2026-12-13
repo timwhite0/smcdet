@@ -168,6 +168,10 @@ CONFIGS["S40H_t16_i4_l8"] = _padding(16, 4, 8, slot_density=10 / 64, history_sel
 # particles per history (the reference is 25 x 100)
 for _k, _m in ((50, 50), (100, 25)):
     CONFIGS[f"S40H_t16_i4_l8_k{_k}m{_m}"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=_k, per_group=_m)  # fmt: skip
+# The official configuration with more slots per 16 x 16 tile, for denser
+# fields (M2): the sampler's settings are the same
+for _s in (64, 80, 96, 112, 128, 144, 160, 176, 192):
+    CONFIGS[f"S{_s}H_t16_i4_l8_k50m50"] = dict(CONFIGS["S40H_t16_i4_l8_k50m50"], slot_density=_s / 256)  # fmt: skip
 # Twice the cost: twice the MH sweeps per SMC iteration (25 x 100 and 50 x 50)
 # or twice the catalogs (50 x 100)
 for _n in ("S40H_t16_i4_l8", "S40H_t16_i4_l8_k50m50"):

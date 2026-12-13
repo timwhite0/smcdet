@@ -213,8 +213,9 @@ def simulate(
     pix_index = np.arange(H * W).reshape(H, W)
     pr, pc = np.nonzero(np.ones((H, W), bool))
     one = np.ones(W)
-    dep = ph.AnalyticPsf(params, PSF_RADIUS)
-    psf = FullPsf(model) if sw["core"] else dep
+    # (the deployed model's analytic PSF only where a world asks for it: a
+    # cluster without that model has no parameters for it)
+    psf = FullPsf(model) if sw["core"] else ph.AnalyticPsf(params, PSF_RADIUS)
     star = (ph.design(psf, locs[drawn], pix_index, one) @ (f[drawn] * cpn)).reshape(
         H, W
     )
@@ -478,7 +479,9 @@ def build_new(
     check_rect(rect, allow_target)
     model = pixel_model()
     params = common.load_params(params_name)
-    old = common.load_params("params_broken")
+    # the deployed model's parameters, for the simulated worlds that use them;
+    # a cluster without that model simulates under the fitted one alone
+    old = common.load_params("params_broken" if os.path.exists(cluster.data("params_broken.pkl")) else params_name)  # fmt: skip
     image, sky, sat, bad = frame_padded(rect, model, old, allow_target=allow_target)
     if world is not None:
         image = simulate(padded(rect), world, seed, old, world_model(), sky=sky, sat_by_mask=True, min_flux=min_flux).astype(np.float64)  # fmt: skip

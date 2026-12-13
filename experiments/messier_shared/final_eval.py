@@ -4,6 +4,8 @@
 
     final_eval.py generate                 the images final_syn_<k> (seeds 3000 + k),
                                            from the 40-slot prior out to 12 pixels
+    final_eval.py build-dev                the development windows' datasets
+                                           new_real_<window>
     final_eval.py launch --gpus A B C D [--dev-gpus E F]
                                            run_sampler.py on the images, image k on
                                            GPU k mod 4 so they finish in order, and
@@ -54,6 +56,20 @@ def generate():
     print(f"{NUM} images; sources inside: mean {n.mean():.1f} (expected {expect:.1f}), sd {n.std():.1f}, range {int(n.min())}-{int(n.max())}")  # fmt: skip
 
 
+def build_dev(prefix="new_real_"):
+    """The development windows' real images, prepared for the model: datasets
+    <prefix><window>. A window uses its own prior (data/params_r_<window>.pkl,
+    fit_prior.py for a cluster with PRIOR_CENTRE) when there is one."""
+    for reg, rect in rd.REGIONS.items():
+        name = f"{prefix}{reg}"
+        if os.path.exists(os.path.join(rd.OUT, f"{name}.pt")):
+            raise SystemExit(f"{name} exists; not overwriting")
+        own = f"params_r_{reg}"
+        params_name = own if os.path.exists(os.path.join(HERE, "data", f"{own}.pkl")) else "params_r"  # fmt: skip
+        d = rd.build_new(name, rect, params_name=params_name)
+        print(f"{name}: {tuple(d['image'].shape)}, prior {params_name}, valid pixels {float(d['valid'].float().mean()):.3f}")  # fmt: skip
+
+
 def launch(gpus, dev_gpus):
     logs = os.path.join(HERE, "logs")
     os.makedirs(logs, exist_ok=True)
@@ -68,12 +84,14 @@ def launch(gpus, dev_gpus):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["generate", "launch"])
+    ap.add_argument("what", choices=["generate", "build-dev", "launch"])
     ap.add_argument("--gpus", type=int, nargs="+")
     ap.add_argument("--dev-gpus", type=int, nargs="*", default=[])
     args = ap.parse_args()
     if args.what == "generate":
         generate()
+    elif args.what == "build-dev":
+        build_dev()
     else:
         launch(args.gpus, args.dev_gpus)
 

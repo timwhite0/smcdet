@@ -219,12 +219,22 @@ def fit_matched(rect, base_mask, shape, lower, upper, centre):
 
 
 def main():
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--mag", type=float, help="faint limit in r in place of the cluster's DETECTION_MAG (with --tag)")  # fmt: skip
+    ap.add_argument("--tag", help="write params_r_<tag> files in place of params_r")
+    args = ap.parse_args()
+    if (args.mag is None) != (args.tag is None):
+        raise SystemExit("--mag and --tag go together")
+    stem = "params_r" if args.tag is None else f"params_r_{args.tag}"
+    mag = common.DETECTION_MAG if args.mag is None else args.mag
     model = rd.pixel_model()
     locs_h, mags_h, _ = common.hubble_catalog()
     shape = common.frame_shape()
     mask = fit_region_mask(locs_h, mags_h, shape)
     area = int(mask.sum())
-    lower, upper = float(common.mag_to_nmgy(common.DETECTION_MAG)), float(common.mag_to_nmgy(UPPER_MAG))  # fmt: skip
+    lower, upper = float(common.mag_to_nmgy(mag)), float(common.mag_to_nmgy(UPPER_MAG))  # fmt: skip
     rep = dict(fit_region_area=area, flux_lower=lower, flux_upper=upper)
     out = {}
     centre = getattr(cluster.field(), "PRIOR_CENTRE", None)
@@ -254,16 +264,16 @@ def main():
     F = sdss.load_frame()
     os.makedirs(cluster.data(), exist_ok=True)
     for name, o in extra.items():
-        with open(cluster.data(f"params_r_{name}.pkl"), "wb") as f:
+        with open(cluster.data(f"{stem}_{name}.pkl"), "wb") as f:
             pickle.dump(_params(o["law"], lower, upper, F, model), f)
-        print(f"wrote data/params_r_{name}.pkl")
+        print(f"wrote data/{stem}_{name}.pkl")
     params = _params(out["law"], lower, upper, F, model)
-    with open(cluster.data("params_r.pkl"), "wb") as f:
+    with open(cluster.data(f"{stem}.pkl"), "wb") as f:
         pickle.dump(params, f)
     os.makedirs(cluster.results("analysis"), exist_ok=True)
-    with open(cluster.results("analysis", "params_r.json"), "w") as f:
+    with open(cluster.results("analysis", f"{stem}.json"), "w") as f:
         json.dump(rep, f, indent=1)
-    print("wrote data/params_r.pkl")
+    print(f"wrote data/{stem}.pkl")
 
 
 def _params(p, lower, upper, F, model):
