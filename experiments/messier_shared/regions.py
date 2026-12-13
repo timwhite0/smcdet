@@ -1,9 +1,10 @@
-"""Data partition for the model-misspecification study (decided 2026-12-09).
+"""Data partition of a cluster's frame (for M71, decided 2026-12-09 for the
+model-misspecification study). The rectangles are in the cluster's field.py.
 
 All coordinates are frame (row, col), as in common.py.
 
-  TEST     the 320 x 160 target. Frozen: nothing is fitted, tuned or inspected
-           on it until the single confirmation run at the end of the study.
+  TEST     the target (320 x 160 for M71). Frozen: nothing is fitted, tuned or
+           inspected on it until the single confirmation run at the end of the study.
            The two existing runs on it (C4_fw, both priors) are the baseline.
   GAP      20 pixels around the target that no analysis uses either, so that
            light from stars the analysis fits cannot leak information about
@@ -25,16 +26,21 @@ from matplotlib.path import Path
 from scipy import ndimage
 from scipy.spatial import ConvexHull
 
-from common import TARGET_ORIGIN, TARGET_SHAPE, frame_shape, hubble_catalog
+from messier_shared import cluster
+from messier_shared.common import frame_shape, hubble_catalog
 
 GAP = 20
 EDGE = 16  # distance kept from the edge of Hubble coverage
 BLOCK = 64
 
-TEST = (TARGET_ORIGIN[0], TARGET_ORIGIN[0] + TARGET_SHAPE[0],
-        TARGET_ORIGIN[1], TARGET_ORIGIN[1] + TARGET_SHAPE[1])  # fmt: skip
-DEV_DENSE = (896, 1216, 1908, 2020)  # 320 x 112
-DEV_SPARSE = (1240, 1320, 1744, 2016)  # 80 x 272
+
+def __getattr__(name):
+    """TEST, DEV_DENSE, DEV_SPARSE: the cluster's rectangles (its field.py)."""
+    if name == "TEST":
+        return tuple(cluster.field().TARGET)
+    if name in ("DEV_DENSE", "DEV_SPARSE"):
+        return tuple(cluster.field().DEV[name[4:].lower()])
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def footprint():
@@ -53,7 +59,7 @@ def forbidden():
     """Boolean [R, C]: the target and its gap."""
     R, C = frame_shape()
     out = np.zeros((R, C), bool)
-    r0, r1, c0, c1 = TEST
+    r0, r1, c0, c1 = cluster.field().TARGET
     out[r0 - GAP : r1 + GAP, c0 - GAP : c1 + GAP] = True
     return out
 

@@ -4,13 +4,21 @@ forced-photometry fit. Nothing here touches the target or its gap."""
 
 import json
 import os
+import sys
 
 import numpy as np
 from scipy import ndimage
 
-import photometry as ph
-import regions as rg
-import sdss
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
+
+from messier_shared import photometry as ph  # noqa: E402
+from messier_shared import regions as rg  # noqa: E402
+from messier_shared import sdss  # noqa: E402
 
 SAT_CORE = 10  # px around the pipeline's SATUR pixels dropped from every fit
 BAD_GROW = 2  # px by which INTERP and CR pixels are grown

@@ -49,8 +49,9 @@ import sys
 import torch
 from scipy.optimize import linear_sum_assignment
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
 
 # Magnitude bins, as in the manuscript: everything brighter than 18 in one
 # bin, then unit bins to 24 for the source counts and half-magnitude bins for
@@ -538,7 +539,7 @@ def load_runs(config, file=None, indices=None):
     # synthetic images by default; --file target_<params>.pt (or with a crop,
     # target_H0_W0_H_W_<params>.pt) selects a run on the real target
     pattern = "target*.pt" if file and file.startswith("target") else "synthetic_*.pt"
-    paths = glob.glob(os.path.join(HERE, "results", "study", config, pattern))
+    paths = glob.glob(cluster.results("study", config, pattern))
 
     def idx(p):
         return int(os.path.splitext(p)[0].rsplit("_", 1)[1])
@@ -983,7 +984,7 @@ def compare(configs, labels, path, title):
 
     ink, accent = "#33373d", "#2f6fb0"
     S = [
-        torch.load(os.path.join(HERE, "results", "study", *c.split(":")))
+        torch.load(cluster.results("study", *c.split(":")))
         for c in [c if ":" in c else c + ":metrics.pt" for c in configs]
     ]
     full = all("loglik_image_bias" in s for s in S)
@@ -1039,7 +1040,7 @@ def main():
     ap.add_argument("--maps", type=int, default=0)
     ap.add_argument("--name", default="", help="suffix for output files")
     args = ap.parse_args()
-    figs = os.path.join(HERE, "results", "figures")
+    figs = cluster.results("figures")
     os.makedirs(figs, exist_ok=True)
     for config in args.configs:
         if ":" in config:  # CONFIG:METRICS_FILE, for --compare only
@@ -1052,7 +1053,7 @@ def main():
         S = summarize([image_metrics(o, gen) for o in runs], gen)
         report(config, S)
         mname = f"metrics_{args.name}.pt" if args.name else "metrics.pt"
-        torch.save(S, os.path.join(HERE, "results", "study", config, mname))
+        torch.save(S, cluster.results("study", config, mname))
         name = config + (f"_{args.name}" if args.name else "")
         figure(config, S, os.path.join(figs, f"study_{name}.png"))
         paper_figure(config, S, os.path.join(figs, f"paper_{name}.png"))

@@ -16,7 +16,7 @@ and the same scale with Student-t errors.
 import numpy as np
 from scipy import ndimage, optimize, signal, sparse, special
 
-import photometry as ph
+from messier_shared import photometry as ph
 
 KNOTS = np.array([7, 9, 11, 13, 15, 18, 22, 27, 33, 40, 50, 65, 80, 100, 130.0])
 EXACT_FLUX = 20.0  # nanomaggies: brighter stars use exact distances in the wing

@@ -28,16 +28,24 @@ import numpy as np
 import torch
 from scipy.special import ndtri
 
-import common
-import photometry as ph
-import pixfit as pf
-import regions as rg
-import sdss
-import truth
+from messier_shared import cluster, common
+from messier_shared import photometry as ph
+from messier_shared import pixfit as pf
+from messier_shared import regions as rg
+from messier_shared import sdss
+from messier_shared import truth
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "data", "misspec")
-REGIONS = dict(dense=rg.DEV_DENSE, sparse=rg.DEV_SPARSE)
+
+def __getattr__(name):
+    """OUT (the cluster's dataset folder) and REGIONS (its development
+    windows), looked up when used (see cluster.py)."""
+    if name == "OUT":
+        return cluster.data("misspec")
+    if name == "REGIONS":
+        return {k: tuple(v) for k, v in cluster.field().DEV.items()}
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 WORLDS = dict(
     off=dict(noise=False, core=False, diffuse=False, faint=False),
     on=dict(noise=True, core=True, diffuse=True, faint=True),
@@ -59,14 +67,14 @@ WING_REACH = 170
 
 
 def pixel_model():
-    with open(os.path.join(HERE, "data", "pixel_model.pkl"), "rb") as f:
+    with open(cluster.data("pixel_model.pkl"), "rb") as f:
         return pickle.load(f)
 
 
 def world_model():
     """The pixel model the simulated worlds are drawn from: a frozen copy of
     the chosen model, so that the worlds do not change if the model is refitted."""
-    with open(os.path.join(HERE, "data", "pixel_model_world.pkl"), "rb") as f:
+    with open(cluster.data("pixel_model_world.pkl"), "rb") as f:
         return pickle.load(f)
 
 
@@ -289,8 +297,9 @@ def build(
 
 
 def _save(d, name):
-    os.makedirs(OUT, exist_ok=True)
-    path = os.path.join(OUT, f"{name}.pt")
+    out = cluster.data("misspec")
+    os.makedirs(out, exist_ok=True)
+    path = os.path.join(out, f"{name}.pt")
     torch.save(d, path + ".tmp")
     os.replace(path + ".tmp", path)
 
@@ -304,6 +313,19 @@ def truth_keep(d, t):
     if d.get("sat_rule", "V") == "V":
         keep &= ~(np.nan_to_num(t["V"], nan=99.0) < common.SATURATION_MAG)
     return keep
+
+
+def residuals(d, params, drop):
+    """Standardised residuals of a real dataset about its model's expected
+    image for the corrected catalog (stars `drop` are in the fixed light)."""
+    pm = common.make_pixel_model({**params, **d.get("params_override", {}), "psf_radius": d["psf_radius"]})  # fmt: skip
+    t = d["truths"]["law"]
+    locs, flux = t["locs"][~drop], t["flux"][~drop] / d["flux_to_r"]
+    rate = (
+        common.render_catalog(pm, locs, flux, tuple(d["image"].shape))
+        + d["fixed_light"]
+    )
+    return (d["image"] - rate) / pm.variance(rate).sqrt()
 
 
 def for_runner(d):
@@ -511,10 +533,10 @@ def build_synthetic(
     slot_density (slots per square pixel; default study.SLOT_DENSITY) and
     latent_pad (how far beyond the image the slot prior reaches; default
     common.LATENT_PAD) set the slot prior the sources are drawn from."""
-    from simulate import flux_kwargs, make_layout
+    from messier_shared.simulate import flux_kwargs, make_layout
     from smcdet.distributions import TruncatedBrokenPareto
     from smcdet.prior import CellPrior
-    from study import SLOT_DENSITY
+    from messier_shared.study import SLOT_DENSITY
 
     model = pixel_model()
     params = common.load_params(params_name)

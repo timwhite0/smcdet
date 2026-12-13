@@ -2,13 +2,13 @@
 """Manuscript figures under the final model that the scoring scripts do not
 draw: detection maps without titles and the appendix figures.
 
-    paper_figures.py main        synth_* and m71_* (counts, coverage, matching,
+    paper_figures.py main        synth_* and <cluster>_* (counts, coverage, matching,
                                  magbins), redrawn by the scoring scripts
-    paper_figures.py maps        synth_map.png, m71_map.png
+    paper_figures.py maps        synth_map.png, <cluster>_map.png
     paper_figures.py settings    appdx_synth_settings.png (image padding and
                                  sweeps at the final particle split)
     paper_figures.py tiling      appdx_synth_tiling.png (the padding study)
-    paper_figures.py priorpred   appdx_m71_priorpred.png (target against images
+    paper_figures.py priorpred   appdx_<cluster>_priorpred.png (target against images
                                  simulated from the fitted model and prior)
     paper_figures.py fluxprior   appdx_fluxprior.png
     paper_figures.py conversion PKL   appdx_conversion.png, from the stars of the
@@ -33,18 +33,22 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import evaluate as ev  # noqa: E402
-import misspec_eval as me  # noqa: E402
-import regions_data as rd  # noqa: E402
-import truth  # noqa: E402
-from common import load_params, make_pixel_model, render_catalog  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
+from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import truth  # noqa: E402
+from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
+SHARED = os.path.dirname(os.path.abspath(__file__))
 FIGS = os.path.join(HERE, "results", "figures", "manuscript")
-from study import OFFICIAL as CONFIG  # noqa: E402
+NAME = cluster.field().NAME  # "M71"; figure files are named m71_*
+TAG = NAME.lower()
+from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 INK, GREY, BLUE, ORANGE = "#33373d", "#666666", "#2f6fb0", "#c8642a"
 TILE = 16
@@ -56,7 +60,7 @@ def style(ax):
 
 
 def maps(synthetic_image=0):
-    for run, name in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", "synth_map"), (f"new_real_target_{CONFIG}_s0", "m71_map")):  # fmt: skip
+    for run, name in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", "synth_map"), (f"new_real_target_{CONFIG}_s0", f"{TAG}_map")):  # fmt: skip
         o, d = me.load(run)
         o = me.with_truth(o, d, "law")
         o["index"] = 0
@@ -65,13 +69,13 @@ def maps(synthetic_image=0):
 
 
 def tiling():
-    import padding_study as ps
+    from messier_shared import padding_study as ps
 
     ps.table(figure=True, paper=os.path.join(FIGS, "appdx_synth_tiling.png"))
 
 
 def settings():
-    import padding_study as ps
+    from messier_shared import padding_study as ps
 
     ps.use("settings")
     ps.table(figure=True, paper=os.path.join(FIGS, "appdx_synth_settings.png"))
@@ -83,16 +87,16 @@ def main_figures():
     import shutil
     import subprocess
 
-    import padding_study as ps
+    from messier_shared import padding_study as ps
 
     ps.use("final")
     ps.score(CONFIG)  # from the cache of per-image metrics; redraws
     tag = "target_official"
-    subprocess.run([sys.executable, os.path.join(HERE, "real_eval.py"), f"new_real_target_{CONFIG}_s0", "--name", f"{tag}_law", "--truth", "law", "--no-maps"], check=True)  # fmt: skip
+    subprocess.run([sys.executable, os.path.join(SHARED, "real_eval.py"), f"new_real_target_{CONFIG}_s0", "--name", f"{tag}_law", "--truth", "law", "--no-maps"], check=True)  # fmt: skip
     for kind in ("counts", "coverage", "matching", "magbins"):
         shutil.copyfile(os.path.join(HERE, "results", "figures", "final_syn", f"ms_{CONFIG}_{kind}.png"), os.path.join(FIGS, f"synth_{kind}.png"))  # fmt: skip
-        shutil.copyfile(os.path.join(HERE, "results", "figures", "real", f"ms_{tag}_law_{kind}.png"), os.path.join(FIGS, f"m71_{kind}.png"))  # fmt: skip
-    print("wrote synth_* and m71_* (counts, coverage, matching, magbins)")
+        shutil.copyfile(os.path.join(HERE, "results", "figures", "real", f"ms_{tag}_law_{kind}.png"), os.path.join(FIGS, f"{TAG}_{kind}.png"))  # fmt: skip
+    print(f"wrote synth_* and {TAG}_* (counts, coverage, matching, magbins)")
 
 
 def tiles(x):
@@ -153,14 +157,14 @@ def priorpred(num=20, seed=500):
                residual_rms=dict(target=float(np.sqrt((real["z"] ** 2).mean())), simulated=float(np.sqrt((sim["z"] ** 2).mean()))),
                residual_gt3=dict(target=float((np.abs(real["z"]) > 3).mean()), simulated=float((np.abs(sim["z"]) > 3).mean())))  # fmt: skip
     print(json.dumps(rep, indent=1))
-    with open(os.path.join(FIGS, "appdx_m71_priorpred.json"), "w") as f:
+    with open(os.path.join(FIGS, f"appdx_{TAG}_priorpred.json"), "w") as f:
         json.dump(rep, f, indent=1)
 
     fig, axes = plt.subplots(2, 3, figsize=(13, 7.2))
 
     def hist(ax, a, b, bins, xlabel, log=False):
         ax.hist(a, bins=bins, density=True, color=BLUE, alpha=0.55, label="simulated from the model")  # fmt: skip
-        ax.hist(b, bins=bins, density=True, histtype="step", color=ORANGE, lw=2, label="M71 target")  # fmt: skip
+        ax.hist(b, bins=bins, density=True, histtype="step", color=ORANGE, lw=2, label=f"{NAME} target")  # fmt: skip
         ax.set_xlabel(xlabel, fontsize=9, color=INK)
         ax.set_ylabel("density", fontsize=9, color=INK)
         if log:
@@ -182,7 +186,7 @@ def priorpred(num=20, seed=500):
     edges = np.linspace(-6, 6, 61)
     mid = (edges[1:] + edges[:-1]) / 2
     ax.hist(sim["z"].clip(-6, 6), bins=edges, density=True, color=BLUE, alpha=0.55, label="simulated image, its own catalog")  # fmt: skip
-    ax.hist(real["z"].clip(-6, 6), bins=edges, density=True, histtype="step", color=ORANGE, lw=2, label="M71 target, Hubble catalog")  # fmt: skip
+    ax.hist(real["z"].clip(-6, 6), bins=edges, density=True, histtype="step", color=ORANGE, lw=2, label=f"{NAME} target, Hubble catalog")  # fmt: skip
     ax.plot(mid, np.exp(-(mid**2) / 2) / np.sqrt(2 * np.pi), color=INK, lw=1.2, ls="--", label="standard normal")  # fmt: skip
     ax.set_yscale("log")
     ax.set_ylim(1e-5, 1)
@@ -191,13 +195,13 @@ def priorpred(num=20, seed=500):
     ax.legend(frameon=False, fontsize=8, loc="lower center")
     style(ax)
     fig.tight_layout()
-    fig.savefig(os.path.join(FIGS, "appdx_m71_priorpred.png"), dpi=130)
-    print("wrote appdx_m71_priorpred")
+    fig.savefig(os.path.join(FIGS, f"appdx_{TAG}_priorpred.png"), dpi=130)
+    print(f"wrote appdx_{TAG}_priorpred")
 
 
 def fluxprior():
-    import common
-    import fit_prior as fp
+    from messier_shared import common
+    from messier_shared import fit_prior as fp
     from smcdet.distributions import TruncatedBrokenPareto
 
     p = load_params("params_r")

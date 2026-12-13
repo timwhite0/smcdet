@@ -24,17 +24,19 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import regions as rg  # noqa: E402
-import regions_data as rd  # noqa: E402
-import sdss  # noqa: E402
-from common import load_params  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import regions as rg  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import sdss  # noqa: E402
+from messier_shared.common import load_params  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
+SHARED = os.path.dirname(os.path.abspath(__file__))
 NAME = "new_real_target"
-from study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 DEV = ("new_real_dense", "new_real_sparse")
 
@@ -128,7 +130,8 @@ def check():
     report(
         "rectangle is the target", tuple(d["rect"]) == tuple(rg.TEST), str(d["rect"])
     )
-    report("shape 320 x 160, a whole number of 16-pixel tiles", tuple(d["image"].shape) == (320, 160))  # fmt: skip
+    shape = (rg.TEST[1] - rg.TEST[0], rg.TEST[3] - rg.TEST[2])
+    report(f"shape {shape[0]} x {shape[1]}, a whole number of 16-pixel tiles", tuple(d["image"].shape) == shape and shape[0] % 16 == 0 and shape[1] % 16 == 0)  # fmt: skip
     keys = (
         "world",
         "params",
@@ -174,7 +177,7 @@ def check():
 def launch(gpu):
     logs = os.path.join(HERE, "logs")
     os.makedirs(logs, exist_ok=True)
-    cmd = [sys.executable, os.path.join(HERE, "misspec_run.py"), NAME, "--gpu", str(gpu), "--config", CONFIG]  # fmt: skip
+    cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), NAME, "--gpu", str(gpu), "--config", CONFIG]  # fmt: skip
     log = open(os.path.join(logs, f"final_{NAME}.log"), "a")
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
     print(f"pid {p.pid}: GPU {gpu}: {NAME} {CONFIG}")

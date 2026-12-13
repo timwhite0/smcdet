@@ -37,16 +37,21 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import coverage_by_colour as cc  # noqa: E402
-import evaluate as ev  # noqa: E402
+from messier_shared import coverage_by_colour as cc  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
 import gap_study as gs  # noqa: E402
-import misspec_eval as me  # noqa: E402
+from messier_shared import misspec_eval as me  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results", "misspec", "real", "local_zero_point.json")
-from study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 REGIONS = ("dense", "sparse", "target")
 MIN_ISO, MAG_LO, MAG_HI = 10.0, 14.0, 19.0

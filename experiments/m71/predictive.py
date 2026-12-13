@@ -42,11 +42,16 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import misspec_eval as me  # noqa: E402
-import regions_data as rd  # noqa: E402
-from common import load_params, make_pixel_model, render_catalog  # noqa: E402
+from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402
 from realism import QS, TILE, ks, tiles  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))

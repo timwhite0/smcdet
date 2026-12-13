@@ -4,7 +4,7 @@ checkerboard colour of the tile (the order in which tiles are sampled).
 
     coverage_by_colour.py
 
-For the 32 held-out synthetic images and for the M71 target: the source count
+For the 32 held-out synthetic images and for the cluster's target: the source count
 and the total flux of 8 x 8 regions, coverage computed from the truth's rank
 among the posterior catalogs exactly as in the manuscript's coverage figures
 (evaluate.pit with evaluate.multiplicity). Tiles of earlier colours keep only
@@ -23,17 +23,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import torch  # noqa: E402
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import evaluate as ev  # noqa: E402
-import misspec_eval as me  # noqa: E402
-import padding_study as ps  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
+from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import padding_study as ps  # noqa: E402
 
 from smcdet.checkerboard import checkerboard_color  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-from study import OFFICIAL as CONFIG  # noqa: E402
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
+from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 LEVELS = torch.linspace(0.05, 0.95, 19, dtype=torch.float64)
 INK, GREY = "#33373d", "#666666"
@@ -76,7 +77,7 @@ def main():
     syn = pool([tables(ps.load(CONFIG, k)) for k in range(32)])
     o, d = me.load(f"new_real_target_{CONFIG}_s0")
     real = pool([tables(ev.drop_masked(me.with_truth(o, d, "law")))])
-    sets = (("32 synthetic images", syn), ("M71 target", real))
+    sets = (("32 synthetic images", syn), (f"{cluster.field().NAME} target", real))
     fig, axes = plt.subplots(2, 2, figsize=(10.5, 9.6), sharex=True, sharey=True)
     for i, (name, S) in enumerate(sets):
         nd = [S["distinct"][S["col16"] == c].double().mean().item() for c in range(4)]

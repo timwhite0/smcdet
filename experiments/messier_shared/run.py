@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""Run the checkerboard on a synthetic image or (a crop of) the M71 target.
+"""Run the checkerboard on a synthetic image or (a crop of) the target.
 
 Usage:
     run.py synth FILE INDEX [options]     image INDEX of data/FILE
-    run.py target [--crop H0 W0 H W]      the 320x160 M71 target (or a crop)
+    run.py target [--crop H0 W0 H W]      the target (or a crop)
 
 Options: --tile, --slots (per tile core), --groups K, --per-group M,
 --sweeps, --w, --r, --seed, --gpu, --out, --tiles-per-batch.
@@ -19,11 +19,12 @@ import time
 
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from common import DATA, HERE, LATENT_PAD, load_params, make_pixel_model  # noqa: E402
-from simulate import flux_kwargs, make_layout  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared.common import LATENT_PAD, load_params, make_pixel_model  # noqa: E402
+from messier_shared.simulate import flux_kwargs, make_layout  # noqa: E402
 
 from smcdet.checkerboard import run_checkerboard  # noqa: E402
 
@@ -40,9 +41,9 @@ SMC_DEFAULTS = dict(
 def load_image(args):
     """(image [H, W], valid [H, W] or None, fixed_light [H, W] or None, psf_radius)."""
     if args.source == "synth":
-        d = torch.load(os.path.join(DATA, args.file))
+        d = torch.load(cluster.data(args.file))
         return d["images"][args.index], None, None, d["psf_radius"]
-    t = torch.load(os.path.join(DATA, "target.pt"))
+    t = torch.load(cluster.data("target.pt"))
     image, valid, fixed = t["image"], t["valid"], t["fixed_light"]
     if args.crop:
         h0, w0, h, w = args.crop
@@ -130,9 +131,7 @@ def main():
         diagnostics=diag,
         **detections(locs, fluxes, (H, W)),
     )
-    path = args.out or os.path.join(
-        HERE, "results", f"{args.source}_seed{args.seed}.pt"
-    )
+    path = args.out or cluster.results(f"{args.source}_seed{args.seed}.pt")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     torch.save(out, path)
     cost = sum(d["cost"].get("mh_proposals", 0) for d in diag)

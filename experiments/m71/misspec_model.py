@@ -23,13 +23,18 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import common  # noqa: E402
-import fit_prior as fp  # noqa: E402
-import regions_data as rd  # noqa: E402
-import sdss  # noqa: E402
-import truth  # noqa: E402
+from messier_shared import common  # noqa: E402
+from messier_shared import fit_prior as fp  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import sdss  # noqa: E402
+from messier_shared import truth  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UPPER_MAG = 13.5

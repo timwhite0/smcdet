@@ -30,13 +30,18 @@ import torch
 from scipy import spatial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import common  # noqa: E402
+from messier_shared import common  # noqa: E402
 import misspec_common as mc  # noqa: E402
-import photometry as ph  # noqa: E402
-import pixfit as pf  # noqa: E402
-import truth  # noqa: E402
+from messier_shared import photometry as ph  # noqa: E402
+from messier_shared import pixfit as pf  # noqa: E402
+from messier_shared import truth  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results", "misspec")

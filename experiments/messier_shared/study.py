@@ -4,7 +4,7 @@
 Usage:
     study.py CONFIG --file F --indices A:B --gpu G [--seed S] [--tag T]
     study.py CONFIG --target [--crop H0 W0 H W] [--params P] --gpu G
-        the real M71 target (or a crop of it), with its saturated-star masks
+        the real target (or a crop of it), with its saturated-star masks
         and fixed light, against the Hubble catalog; writes
         results/study/CONFIG[-T]/target[_H0_W0_H_W]_P.pt
 
@@ -35,12 +35,13 @@ import time
 
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from common import DATA, HERE, load_params, make_pixel_model  # noqa: E402
-from run import SMC_DEFAULTS  # noqa: E402
-from simulate import flux_kwargs, make_layout  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared.common import load_params, make_pixel_model  # noqa: E402
+from messier_shared.run import SMC_DEFAULTS  # noqa: E402
+from messier_shared.simulate import flux_kwargs, make_layout  # noqa: E402
 
 from smcdet.checkerboard import run_checkerboard, run_oracle_tiles  # noqa: E402
 
@@ -74,10 +75,17 @@ CONFIGS = dict(
 # temperature (smcdet.tempered rw_scale="fisher"), capped at the baseline
 # scales (f) or at wider ones (fw).
 FISHER = dict(rw_scale="fisher")
-# the configuration of the paper's results: tile 16, image padding 4, latent
-# padding 8, 40 slots per tile, 50 histories x 50 particles, 10 sweeps, one
-# history per group (defined below)
-OFFICIAL = "S40H_t16_i4_l8_k50m50"
+
+
+def __getattr__(name):
+    """OFFICIAL: the name of the configuration of the cluster's reported
+    results (its field.py). For M71: tile 16, image padding 4, latent padding
+    8, 40 slots per tile, 50 histories x 50 particles, 10 sweeps, one history
+    per group (S40H_t16_i4_l8_k50m50, defined below)."""
+    if name == "OFFICIAL":
+        return cluster.field().OFFICIAL
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 FISHER_WIDE = dict(rw_scale="fisher", locs_stdev=1.0, fluxes_stdev=1.0)
 CONFIGS.update(
@@ -203,8 +211,8 @@ def load_target(crop):
     """The real target (or a crop): image, valid mask, fixed light, PSF
     radius, and the Hubble sources that are objects of inference (detectable,
     not saturated) within 16 pixels of it, in the crop's coordinates."""
-    t = torch.load(os.path.join(DATA, "target.pt"))
-    truth = torch.load(os.path.join(DATA, "truth.pt"))
+    t = torch.load(cluster.data("target.pt"))
+    truth = torch.load(cluster.data("truth.pt"))
     image, valid, fixed = t["image"], t["valid"], t["fixed_light"]
     keep = truth["detectable"] & ~truth["saturated"]
     tl, tf = truth["locs"][keep].float(), truth["fluxes"][keep].float()
@@ -300,7 +308,7 @@ def main():
     ap.add_argument("config", choices=sorted(CONFIGS))
     ap.add_argument("--file")
     ap.add_argument("--indices", help="A:B (images A..B-1)")
-    ap.add_argument("--target", action="store_true", help="the real M71 target")
+    ap.add_argument("--target", action="store_true", help="the real target")
     ap.add_argument("--crop", type=int, nargs=4, metavar=("H0", "W0", "H", "W"))
     ap.add_argument("--params", default="params_broken", help="for --target")
     ap.add_argument("--tiles-per-batch", type=int)
@@ -313,7 +321,7 @@ def main():
     dev = torch.get_default_device()
     cfg = CONFIGS[args.config]
     name = args.config + (f"-{args.tag}" if args.tag else "")
-    outdir = os.path.join(HERE, "results", "study", name)
+    outdir = cluster.results("study", name)
     os.makedirs(outdir, exist_ok=True)
     if args.target:
         d = load_target(args.crop)
@@ -322,7 +330,7 @@ def main():
         crop = "_" + "_".join(str(v) for v in args.crop) if args.crop else ""
         stem = f"target{crop}_{args.params}"
     else:
-        d = torch.load(os.path.join(DATA, args.file))
+        d = torch.load(cluster.data(args.file))
         params = load_params(d.get("params", "params"))  # the prior that made them
         a, b = (int(x) for x in args.indices.split(":"))
         stem = os.path.splitext(args.file)[0]

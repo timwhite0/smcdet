@@ -24,19 +24,20 @@ import time
 
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import regions_data as rd  # noqa: E402
-import study  # noqa: E402
-from common import load_params, make_pixel_model  # noqa: E402
-from run import SMC_DEFAULTS  # noqa: E402
-from simulate import flux_kwargs, make_layout  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import study  # noqa: E402
+from messier_shared.common import load_params, make_pixel_model  # noqa: E402
+from messier_shared.run import SMC_DEFAULTS  # noqa: E402
+from messier_shared.simulate import flux_kwargs, make_layout  # noqa: E402
 
 from smcdet import tempered  # noqa: E402
 from smcdet.checkerboard import run_checkerboard  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 OUT = os.path.join(HERE, "results", "profile")
 TAUS = []  # per TemperedSMC run: tau after every reweight, [iters + 1, B]
 

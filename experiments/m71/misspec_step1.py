@@ -27,11 +27,16 @@ import numpy as np
 from scipy import ndimage, spatial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 import misspec_common as mc  # noqa: E402
-import photometry as ph  # noqa: E402
-import regions as rg  # noqa: E402
+from messier_shared import photometry as ph  # noqa: E402
+from messier_shared import regions as rg  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results", "misspec")

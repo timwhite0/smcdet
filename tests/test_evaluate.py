@@ -10,9 +10,9 @@ import sys
 
 import torch
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "experiments", "m71"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "experiments"))
 
-import evaluate as ev  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
 from smcdet.cells import TileLayout  # noqa: E402
 from smcdet.prior import CellPrior  # noqa: E402
 

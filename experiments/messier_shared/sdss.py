@@ -1,4 +1,4 @@
-"""Raw SDSS inputs for frame 6895-3-0052 (r band): the image in counts, the
+"""Raw SDSS inputs for the cluster's frame (r band): the image in counts, the
 sky, the calibration, the instrument's noise parameters, the pipeline's pixel
 masks (fpM) and its position-dependent PSF (psField).
 
@@ -15,18 +15,22 @@ and the pipeline's noise model for a pixel is
 with pixel (i, j) covering [i, i+1) x [j, j+1), as in common.py.
 """
 
-import os
-
 import numpy as np
 from astropy.io import fits
 from scipy import ndimage
 from scipy.interpolate import RegularGridInterpolator
 
-DIR = os.path.join(os.environ.get("SMCDET_M71_DATA", "/data/scratch/twhit/m71"), "6895", "3", "52")  # fmt: skip
-FRAME = os.path.join(DIR, "frame-r-006895-3-0052.fits")
-PSFIELD = os.path.join(DIR, "psField-006895-3-0052.fits")
-FPM = os.path.join(DIR, "fpM-006895-r3-0052.fits")
+from messier_shared import cluster
+
 BAND = 2  # r in (u, g, r, i, z)
+
+
+def __getattr__(name):
+    """FRAME, PSFIELD, FPM: the cluster's downloaded files (see cluster.py)."""
+    if name in ("FRAME", "PSFIELD", "FPM"):
+        return cluster.sdss_files()[name.lower()]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 FPM_PLANES = dict(INTERP=1, SATUR=2, NOTCHECKED=3, CR=10)  # HDU of each plane
 
@@ -34,7 +38,7 @@ FPM_PLANES = dict(INTERP=1, SATUR=2, NOTCHECKED=3, CR=10)  # HDU of each plane
 def load_frame():
     """dict: nmgy [R, C], sky [R, C] (counts), calib [C] (nmgy per count),
     counts [R, C], gain (electrons per count), dark_variance (counts^2)."""
-    with fits.open(FRAME) as f:
+    with fits.open(cluster.sdss_files()["frame"]) as f:
         nmgy = f[0].data.astype(np.float64)
         calib = f[1].data.astype(np.float64)
         s = f[2].data
@@ -47,7 +51,7 @@ def load_frame():
     xx = sx.clip(0, small.shape[1] - 1)
     pts = np.stack(np.meshgrid(yy, xx, indexing="ij"), -1)
     sky = interp(pts).astype(np.float64)
-    with fits.open(PSFIELD) as p:
+    with fits.open(cluster.sdss_files()["psfield"]) as p:
         gain = float(p[6].data["gain"][0][BAND])
         dark = float(p[6].data["dark_variance"][0][BAND])
     return dict(
@@ -64,7 +68,7 @@ def load_fpm(plane, shape=(1489, 2048)):
     """Boolean [R, C] image of one fpM mask plane (e.g. "SATUR", "INTERP",
     "CR"), built from the plane's object masks (lists of row spans)."""
     out = np.zeros(shape, bool)
-    with fits.open(FPM) as f:
+    with fits.open(cluster.sdss_files()["fpm"]) as f:
         t = f[FPM_PLANES[plane]].data
         if t is None:
             return out
@@ -101,7 +105,7 @@ class KLPsf:
     RADIUS = 25
 
     def __init__(self):
-        with fits.open(PSFIELD) as p:
+        with fits.open(cluster.sdss_files()["psfield"]) as p:
             t = p[BAND + 1].data
             self.nrow_b = int(t["nrow_b"][0])
             self.ncol_b = int(t["ncol_b"][0])

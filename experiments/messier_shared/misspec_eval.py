@@ -27,14 +27,21 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import evaluate as ev  # noqa: E402
-import regions_data as rd  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-RUNS = os.path.join(HERE, "results", "misspec_runs")
+
+def __getattr__(name):
+    """RUNS: the cluster's folder of sampler runs (see cluster.py)."""
+    if name == "RUNS":
+        return cluster.results("misspec_runs")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 BLOCK = 32
 MAG_LO, MAG_HI = 19.0, 23.0
 KEYS = ("cells", "cov_count", "cov_flux", "est", "true", "em", "et", "tm", "tt", "flux_est", "flux_true")  # fmt: skip
@@ -136,7 +143,9 @@ def criteria(sums, reps=2000, seed=0):
 
 def load(run):
     o = torch.load(
-        os.path.join(RUNS, run + ".pt"), map_location="cpu", weights_only=False
+        cluster.results("misspec_runs", run + ".pt"),
+        map_location="cpu",
+        weights_only=False,
     )
     d = torch.load(os.path.join(rd.OUT, o["dataset"] + ".pt"), map_location="cpu", weights_only=False)  # fmt: skip
     return o, d

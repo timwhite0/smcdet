@@ -44,13 +44,15 @@ import sys
 import numpy as np
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import evaluate as ev  # noqa: E402
-import misspec_eval as me  # noqa: E402
-import regions_data as rd  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from messier_shared import cluster  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
+from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-from study import OFFICIAL as CONFIG  # noqa: E402
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
+SHARED = os.path.dirname(os.path.abspath(__file__))
+from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 SIZE, SIM_SEED = 64, 1
 # offsets (row, col) of the chunks within each region: multiples of 32, so
@@ -99,8 +101,8 @@ def check():
     sampler's model expects for the catalog it was drawn from (patches of the
     stars within 16 pixels, plus the preparation's fixed light), on unmasked
     pixels; and the same for the real pixels of the window."""
-    from common import load_params
-    from misspec_realism import residuals
+    from messier_shared.common import load_params
+    from messier_shared.regions_data import residuals
 
     params = load_params("params_r")
     sl, _ = rd.saturated_table(rd.pixel_model())
@@ -133,7 +135,7 @@ def launch(gpus):
         mine = names[j :: len(gpus)]
         if not mine:
             continue
-        cmd = [sys.executable, os.path.join(HERE, "misspec_run.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
         log = open(os.path.join(logs, f"bench_gpu{g}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
         print(f"pid {p.pid}: GPU {g}: {' '.join(mine)}")
@@ -213,7 +215,7 @@ def sparse_density():
 
 
 def diag_build():
-    from common import load_params
+    from messier_shared.common import load_params
 
     rd.world_model = rd.pixel_model
     limit = float(load_params("params_r")["flux_lower"])
@@ -234,8 +236,8 @@ def diag_build():
 
 def diag_check():
     """The four arms' datasets: what differs and what must not."""
-    from common import load_params
-    from simulate import make_layout
+    from messier_shared.common import load_params
+    from messier_shared.simulate import make_layout
 
     params = load_params("params_r")
     for i, off, rect in sparse_chunks():
@@ -283,7 +285,7 @@ def diag_launch(gpus):
         mine = names[j :: len(gpus)]
         if not mine:
             continue
-        cmd = [sys.executable, os.path.join(HERE, "misspec_run.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
         log = open(os.path.join(logs, f"diag_gpu{g}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
         print(f"pid {p.pid}: GPU {g}: {' '.join(mine)}")

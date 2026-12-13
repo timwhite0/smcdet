@@ -20,11 +20,11 @@ import sys
 
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from common import (  # noqa: E402
-    DATA,
+from messier_shared import cluster  # noqa: E402
+from messier_shared.common import (  # noqa: E402
     LATENT_PAD,
     load_params,
     make_pixel_model,
@@ -89,7 +89,7 @@ def main():
     args = ap.parse_args()
 
     params = load_params(args.params)
-    target = torch.load(os.path.join(DATA, "target.pt"))
+    target = torch.load(cluster.data("target.pt"))
     psf_radius = target["psf_radius"]
     layout = make_layout(params, args.height, args.width, args.tile, args.slots)
     images, locs, fluxes = simulate(params, layout, args.num, args.seed, psf_radius)
@@ -109,11 +109,11 @@ def main():
             params=args.params,
             seed=args.seed,
         ),
-        os.path.join(DATA, name),
+        cluster.data(name),
     )
     on = fluxes > 0
     inside = ((locs >= 0) & (locs < torch.tensor([args.height, args.width]))).all(-1)
-    print(f"wrote {DATA}/{name}")
+    print(f"wrote {cluster.data(name)}")
     print(
         f"sources per image (latent region): {on.sum(-1).float().mean():.1f}; "
         f"inside the image: {(on & inside).sum(-1).float().mean():.1f} "

@@ -30,13 +30,19 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import regions_data as rd  # noqa: E402
-from common import SATURATION_MAG, load_params, make_pixel_model, render_catalog  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared.regions_data import residuals  # noqa: E402
+from messier_shared.common import SATURATION_MAG, load_params  # noqa: E402
 from realism import QS, TILE, ks, tiles  # noqa: E402
-from simulate import make_layout, simulate  # noqa: E402
-from study import SLOT_DENSITY  # noqa: E402
+from messier_shared.simulate import make_layout, simulate  # noqa: E402
+from messier_shared.study import SLOT_DENSITY  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INK, GREY, BLUE, ORANGE = "#191919", "#666666", "#257de0", "#f47230"
@@ -44,16 +50,6 @@ INK, GREY, BLUE, ORANGE = "#191919", "#666666", "#257de0", "#f47230"
 
 def load(name):
     return torch.load(os.path.join(rd.OUT, f"{name}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
-
-
-def residuals(d, params, drop):
-    """Standardised residuals of a real dataset about its model's expected
-    image for the corrected catalog (stars `drop` are in the fixed light)."""
-    pm = make_pixel_model({**params, **d.get("params_override", {}), "psf_radius": d["psf_radius"]})  # fmt: skip
-    t = d["truths"]["law"]
-    locs, flux = t["locs"][~drop], t["flux"][~drop] / d["flux_to_r"]
-    rate = render_catalog(pm, locs, flux, tuple(d["image"].shape)) + d["fixed_light"]
-    return (d["image"] - rate) / pm.variance(rate).sqrt()
 
 
 def main():

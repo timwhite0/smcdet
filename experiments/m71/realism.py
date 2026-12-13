@@ -27,11 +27,22 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from common import DATA, HERE, load_params, make_pixel_model, render_catalog  # noqa: E402
-from simulate import make_layout, simulate  # noqa: E402
-from study import SLOT_DENSITY  # noqa: E402
+from messier_shared.common import (  # noqa: E402
+    DATA,
+    HERE,
+    load_params,
+    make_pixel_model,
+    render_catalog,
+)
+from messier_shared.simulate import make_layout, simulate  # noqa: E402
+from messier_shared.study import SLOT_DENSITY  # noqa: E402
 
 TILE = 16
 QS = (0.1, 0.5, 0.9)

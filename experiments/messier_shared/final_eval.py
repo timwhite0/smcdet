@@ -20,12 +20,14 @@ import sys
 
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import regions_data as rd  # noqa: E402
-from common import load_params  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from messier_shared import cluster  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared.common import load_params  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-from study import OFFICIAL as CONFIG  # noqa: E402
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
+SHARED = os.path.dirname(os.path.abspath(__file__))
+from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 NUM, SEED0, SHAPE = 32, 3000, (64, 64)
 SLOT_DENSITY, LATENT_PAD = 10 / 64, 12
@@ -54,7 +56,7 @@ def launch(gpus, dev_gpus):
     jobs = [(g, [f"final_syn_{k}" for k in range(j, NUM, len(gpus))], f"final_syn_gpu{g}") for j, g in enumerate(gpus)]  # fmt: skip
     jobs += [(g, [name], f"final_{name}") for g, name in zip(dev_gpus, DEV)]
     for g, names, tag in jobs:
-        cmd = [sys.executable, os.path.join(HERE, "misspec_run.py"), *names, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), *names, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
         log = open(os.path.join(logs, f"{tag}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
         print(f"pid {p.pid}: GPU {g}: {' '.join(names)}")

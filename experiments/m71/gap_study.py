@@ -23,13 +23,18 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import dev_benchmark as db  # noqa: E402
-import evaluate as ev  # noqa: E402
-import misspec_eval as me  # noqa: E402
-import regions_data as rd  # noqa: E402
-from common import load_params, make_pixel_model, render_catalog  # noqa: E402
+from messier_shared import dev_benchmark as db  # noqa: E402
+from messier_shared import evaluate as ev  # noqa: E402
+from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results", "misspec", "gap")
@@ -157,8 +162,8 @@ def sky_patches(size=96, margin=24, num=12, seed=3):
     cluster's core and from the target): residuals about the pipeline's sky
     with stars clipped out. A pure-noise reference, as far as the frame has
     one: faint field stars remain."""
-    import regions as rg
-    import sdss
+    from messier_shared import regions as rg
+    from messier_shared import sdss
     from scipy import ndimage
 
     F = sdss.load_frame()
@@ -648,7 +653,7 @@ def full_catalog(d):
     dataset, in its coordinates: the truth's kept stars, its stars below the
     prior's limit, and the raw entries the truth leaves out because V or I
     is missing."""
-    import photometry as ph
+    from messier_shared import photometry as ph
 
     t = d["truths"]["law"]
     keep = rd.truth_keep(d, t)
@@ -725,7 +730,7 @@ def persistent(
 
 
 def truth():
-    import regions as rg
+    from messier_shared import regions as rg
     from scipy import ndimage
 
     os.makedirs(OUT, exist_ok=True)
@@ -768,7 +773,7 @@ def truth():
             lines.append(f"| {name} | {f(r_)} | {f(s_)} | {e:+.2f} ({se:.2f}){'*' if abs(e) > 2 * se else ''} | {chance} |")  # fmt: skip
         lines.append("")
     # --- the catalog over the regions
-    import photometry as ph
+    from messier_shared import photometry as ph
 
     c = ph.hubble_full()
     both = (c["V"] < 99) & (c["I"] < 99)

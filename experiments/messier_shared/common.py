@@ -1,12 +1,15 @@
-"""Shared setup for cataloging the 320x160 M71 target region.
+"""Shared setup for cataloging a region of a cluster's SDSS frame.
 
-Coordinates: (row, col) pixel coordinates of SDSS frame 6895-3-0052 (r band),
-with (0, 0) the corner of the first pixel, so pixel (i, j) covers
-[i, i+1) x [j, j+1). The target region is rows [900, 1220), cols [1728, 1888)
-of that frame (experiments/m71/data/legacy/full_image.pt).
+Coordinates: (row, col) pixel coordinates of the cluster's SDSS frame (r
+band), with (0, 0) the corner of the first pixel, so pixel (i, j) covers
+[i, i+1) x [j, j+1). The target region is the rectangle TARGET of the
+cluster's field.py.
+
+The names that depend on the cluster (HERE, DATA, HUBBLE, FRAME,
+TARGET_ORIGIN, TARGET_SHAPE, DETECTION_MAG, and the legacy files OLD_PARAMS
+and TARGET_IMAGE) are looked up when used (see cluster.py).
 """
 
-import os
 import pickle
 
 import numpy as np
@@ -14,24 +17,42 @@ import torch
 from astropy.io import fits
 from astropy.wcs import WCS
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.path.join(HERE, "data")
+from messier_shared import cluster
 
-# the downloaded SDSS files and Hubble catalog (see the README); set
-# SMCDET_M71_DATA to the folder that holds them
-M71_DATA = os.environ.get("SMCDET_M71_DATA", "/data/scratch/twhit/m71")
-HUBBLE = os.path.join(M71_DATA, "hlsp_acsggct_hst_acs-wfc_ngc6838_r.rdviq.cal.adj.zpt")
-FRAME = os.path.join(M71_DATA, "6895", "3", "52", "frame-r-006895-3-0052.fits")
-# files of the first M71 experiments (kept untracked in data/legacy)
-OLD_PARAMS = os.path.join(DATA, "legacy", "params.pkl")
-TARGET_IMAGE = os.path.join(DATA, "legacy", "full_image.pt")
-
-TARGET_ORIGIN = (900, 1728)  # (row, col) of the target's corner in the frame
-TARGET_SHAPE = (320, 160)
 LATENT_PAD = 4  # latent ring around the target (sources outside can light it)
-
-DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
 SATURATION_MAG = 14.0  # SDSS r-band saturation; brighter stars are masked
+
+
+def _lookup(name):
+    """The cluster-dependent names of this module."""
+    if name == "HERE":  # the cluster's folder
+        return cluster.root()
+    if name == "DATA":
+        return cluster.data()
+    if name == "HUBBLE":  # the downloaded Hubble catalog
+        return cluster.hubble_file()
+    if name == "FRAME":  # the downloaded SDSS frame
+        return cluster.sdss_files()["frame"]
+    if name == "OLD_PARAMS":  # files of the first M71 experiments (data/legacy)
+        return cluster.data("legacy", "params.pkl")
+    if name == "TARGET_IMAGE":
+        return cluster.data("legacy", "full_image.pt")
+    if name == "TARGET_ORIGIN":  # (row, col) of the target's corner in the frame
+        r0, r1, c0, c1 = cluster.field().TARGET
+        return (r0, c0)
+    if name == "TARGET_SHAPE":
+        r0, r1, c0, c1 = cluster.field().TARGET
+        return (r1 - r0, c1 - c0)
+    if name == "DETECTION_MAG":  # brighter stars are the objects of inference
+        return cluster.field().DETECTION_MAG
+    raise AttributeError(name)
+
+
+def __getattr__(name):
+    try:
+        return _lookup(name)
+    except AttributeError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
 
 
 def mag_to_nmgy(mag):
@@ -39,7 +60,7 @@ def mag_to_nmgy(mag):
 
 
 def frame_shape():
-    h = fits.open(FRAME)[0].header
+    h = fits.open(_lookup("FRAME"))[0].header
     return int(h["NAXIS2"]), int(h["NAXIS1"])  # (rows, cols)
 
 
@@ -49,8 +70,8 @@ def hubble_catalog():
     Returns:
         locs [n, 2] float64 (row, col), mags [n], fluxes [n] (nmgy), as numpy
     """
-    cat = np.loadtxt(HUBBLE, skiprows=3, usecols=(9, 21, 22))
-    wcs = WCS(fits.open(FRAME)[0].header)
+    cat = np.loadtxt(_lookup("HUBBLE"), skiprows=3, usecols=(9, 21, 22))
+    wcs = WCS(fits.open(_lookup("FRAME"))[0].header)
     col, row = wcs.all_world2pix(cat[:, 1], cat[:, 2], 0)
     locs = np.stack([row + 0.5, col + 0.5], -1)  # pixel centers at +0.5
     mags = cat[:, 0]
@@ -58,27 +79,27 @@ def hubble_catalog():
 
 
 def load_old_params():
-    with open(OLD_PARAMS, "rb") as f:
+    with open(_lookup("OLD_PARAMS"), "rb") as f:
         return pickle.load(f)
 
 
 def load_params(name="params_broken"):
     """Model parameters: "params_broken" (two-segment power-law flux prior,
     the default) or "params" (single power law), both from fit_prior.py."""
-    with open(os.path.join(DATA, f"{name}.pkl"), "rb") as f:
+    with open(cluster.data(f"{name}.pkl"), "rb") as f:
         return pickle.load(f)
 
 
 def target_rect(pad=0):
     """(r0, r1, c0, c1) of the target in frame coordinates, dilated by pad."""
-    r0, c0 = TARGET_ORIGIN
-    h, w = TARGET_SHAPE
+    r0, c0 = _lookup("TARGET_ORIGIN")
+    h, w = _lookup("TARGET_SHAPE")
     return r0 - pad, r0 + h + pad, c0 - pad, c0 + w + pad
 
 
 def to_target(locs):
     """Frame coordinates -> target coordinates (numpy or torch)."""
-    return locs - np.array(TARGET_ORIGIN, dtype=np.float64)
+    return locs - np.array(_lookup("TARGET_ORIGIN"), dtype=np.float64)
 
 
 def as_tensor(x):

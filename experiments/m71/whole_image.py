@@ -22,13 +22,18 @@ import time
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from messier_shared import cluster  # noqa: E402
+
+cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import regions_data as rd  # noqa: E402
-import study  # noqa: E402
-from common import load_params, make_pixel_model  # noqa: E402
-from run import SMC_DEFAULTS  # noqa: E402
-from simulate import flux_kwargs, make_layout  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import study  # noqa: E402
+from messier_shared.common import load_params, make_pixel_model  # noqa: E402
+from messier_shared.run import SMC_DEFAULTS  # noqa: E402
+from messier_shared.simulate import flux_kwargs, make_layout  # noqa: E402
 
 from smcdet.checkerboard import _cap_hit  # noqa: E402
 from smcdet.prior import CellPrior  # noqa: E402

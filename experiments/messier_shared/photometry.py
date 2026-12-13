@@ -19,8 +19,8 @@ import torch
 from scipy import sparse
 from scipy import linalg
 
-import common
-import sdss
+from messier_shared import common
+from messier_shared import sdss
 
 CAT_COLS = dict(V=9, I=10, Verr=4, Ierr=8, VIvega=5, ra=21, dec=22)
 

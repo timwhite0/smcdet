@@ -9,11 +9,16 @@ import sys
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "experiments", "m71"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "experiments"))
 
-import photometry as ph  # noqa: E402
-import regions as rg  # noqa: E402
-import sdss  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+
+# the partition and frame-reader tests use the M71 frame and catalog
+cluster.use(os.path.join(os.path.dirname(__file__), "..", "experiments", "m71"))
+
+from messier_shared import photometry as ph  # noqa: E402
+from messier_shared import regions as rg  # noqa: E402
+from messier_shared import sdss  # noqa: E402
 
 GAIN, DARK = 4.72, 1.3225
 R, C = 150, 140
@@ -109,8 +114,8 @@ def test_tied_group_scales_recovered(sim):
 
 
 # ---- pixel-model fitting (pixfit.py) and the truth conversion (truth.py)
-import pixfit as pf  # noqa: E402
-import truth  # noqa: E402
+from messier_shared import pixfit as pf  # noqa: E402
+from messier_shared import truth  # noqa: E402
 
 
 def test_spline_core_matches_psf_image_and_its_design():

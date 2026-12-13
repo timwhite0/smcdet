@@ -23,10 +23,9 @@ import os
 import numpy as np
 from scipy import ndimage
 
-import photometry as ph
-import sdss
+from messier_shared import photometry as ph
+from messier_shared import cluster, sdss
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 VERSIONS = ("law", "capped")
 
 
@@ -34,7 +33,7 @@ def law():
     """The conversion under the chosen pixel model (misspec_final.py), or,
     before that exists, the one measured with the pipeline PSF in step 1."""
     for name in ("colour_law.json", "colour_law_step1.json"):
-        path = os.path.join(HERE, "data", name)
+        path = cluster.data(name)
         if os.path.exists(path):
             with open(path) as f:
                 return json.load(f)
@@ -50,7 +49,7 @@ def r_mag(V, VI, version="law", L=None):
 
 
 def _json(name):
-    path = os.path.join(HERE, "data", name)
+    path = cluster.data(name)
     if not os.path.exists(path):
         return []
     with open(path) as f:

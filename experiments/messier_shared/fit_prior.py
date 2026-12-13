@@ -38,9 +38,9 @@ from matplotlib.path import Path
 from scipy import ndimage, optimize
 from scipy.spatial import ConvexHull
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from common import (  # noqa: E402
+from messier_shared.common import (  # noqa: E402
     DATA,
     DETECTION_MAG,
     LATENT_PAD,

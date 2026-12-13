@@ -12,14 +12,15 @@ import sys
 
 import torch
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import regions_data as rd  # noqa: E402
-import study  # noqa: E402
-from common import load_params  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import study  # noqa: E402
+from messier_shared.common import load_params  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 OUT = os.path.join(HERE, "results", "misspec_runs")
 
 
