@@ -1,4 +1,4 @@
-"""Tests of the study's evaluation (experiments/m71region/evaluate.py).
+"""Tests of the study's evaluation (experiments/m71/evaluate.py).
 
 The checks must come out nominal when the "posterior" draws and the truth are
 exchangeable (here: independent prior draws, i.e. no data), and must flag
@@ -10,9 +10,7 @@ import sys
 
 import torch
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "experiments", "m71region")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "experiments", "m71"))
 
 import evaluate as ev  # noqa: E402
 from smcdet.cells import TileLayout  # noqa: E402

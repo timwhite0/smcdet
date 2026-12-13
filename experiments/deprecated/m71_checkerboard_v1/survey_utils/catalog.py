@@ -635,9 +635,9 @@ class FullCatalog(UserDict):
             tile_params["n_sources"] = tile_n_sources
             return TileCatalog(tile_params)
         if not filter_oob:
-            assert torch.masked_select(
-                plocs_mask, mask=is_on_mask
-            ).all(), "find sources that are outside boundary"
+            assert torch.masked_select(plocs_mask, mask=is_on_mask).all(), (
+                "find sources that are outside boundary"
+            )
         # prepare plocs mask #
 
         # for each source, find how many sources share the same tile with it #

@@ -2,7 +2,7 @@
 """Step 1.1: fit the catalog prior on Hubble stars outside the target region.
 
 The prior's count and flux parameters were previously fit on alternate 8x8
-tiles of the target region itself (experiments/m71/m71.ipynb, cells 29-51).
+tiles of the target region itself (experiments/deprecated/m71_checkerboard_v1/m71.ipynb, cells 29-51).
 Since we now catalog the whole target, they are refit on a disjoint region:
 
     fit region = Hubble footprint (convex hull of all Hubble stars, eroded by
@@ -21,7 +21,7 @@ observed information).
 Also reported: the distribution of counts per T x T tile (T = 8, 16) inside
 the fit region, used to choose the number of slots per tile.
 
-PSF, gain, noise and background are kept from experiments/m71/data/params.pkl:
+PSF, gain, noise and background are kept from experiments/m71/data/legacy/params.pkl:
 they were fit on images (a 120x160 region below the target, and the SDSS
 background), not on the target's Hubble catalog.
 

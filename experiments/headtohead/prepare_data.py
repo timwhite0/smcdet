@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Select real M71 regions and simulate synthetic images.
 
-Real regions: non-overlapping 16x16 regions of experiments/m71/data/full_image.pt
+Real regions: non-overlapping 16x16 regions of experiments/m71/data/legacy/full_image.pt
 with at least `margin` pixels of image on every side, no pixel above
 `max_pixel`, chosen at evenly spaced quantiles of the total background-subtracted
 intensity (sparse to crowded).

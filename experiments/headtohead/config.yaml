@@ -2,8 +2,8 @@
 # All methods target the same posterior (cell prior, see smcdet/cells.py).
 
 paths:
-  params: ../m71/data/params.pkl      # M71 image-model and flux-prior parameters
-  full_image: ../m71/data/full_image.pt
+  params: ../m71/data/legacy/params.pkl      # M71 image-model and flux-prior parameters
+  full_image: ../m71/data/legacy/full_image.pt
   data: data
   results: results
 
@@ -16,7 +16,7 @@ layout:
 prior:
   # Chosen so the expected number of detectable stars per 8x8 core,
   # 8 * P(flux > flux_detection_threshold), equals the M71 mean of 1.9247
-  # (experiments/m71/data/pruned_counts_magcut.pt).
+  # (experiments/m71/data/legacy/pruned_counts_magcut.pt).
   flux_lower: 0.0005694500600031391
 
 smc:

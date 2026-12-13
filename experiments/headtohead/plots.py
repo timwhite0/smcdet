@@ -17,7 +17,7 @@ Comparison with the reference (real regions):
     cost_accuracy         runtime vs. max ratio to R
     seam_counts           seam-band count posterior in the most crowded region
 
-Conventions follow experiments/m71/results/results.ipynb (the manuscript's
+Conventions follow experiments/deprecated/m71_checkerboard_v1/results/results.ipynb (the manuscript's
 figures): precision/recall/F1 are computed per posterior catalog, pooled over
 images; the band is a 90% bootstrap interval (over the 200 catalogs) of their
 mean, Bonferroni-corrected over 3 metrics x bins. Each SMC posterior is seed 0

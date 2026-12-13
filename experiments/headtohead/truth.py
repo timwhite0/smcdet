@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 """Hubble (HST/ACS) catalogs for the real M71 regions.
 
-Reproduces the coordinate transform of experiments/m71/m71.ipynb (the source of
-experiments/m71/data/*): RA/Dec -> SDSS r-band pixel coordinates of frame
+Reproduces the coordinate transform of experiments/deprecated/m71_checkerboard_v1/m71.ipynb (the source of
+experiments/m71/data/legacy/*): RA/Dec -> SDSS r-band pixel coordinates of frame
 6895-3-0052 via its WCS (origin 0, then +0.5 so that (0, 0) is the corner of
 the lower-left pixel), row-column order, relative to the 320x160 region with
-lower-left corner (row 900, col 1728) that is experiments/m71/data/full_image.pt.
+lower-left corner (row 900, col 1728) that is experiments/m71/data/legacy/full_image.pt.
 
 For each region of data/real.pt, keeps the stars inside the latent region
 (the 16x16 region +/- layout.pad), in region coordinates, with magnitudes and
@@ -14,7 +14,7 @@ as a flag; analyses compare detections to the true stars that are detectable
 under the model (flux > flux_detection_threshold, inside the image).
 
 Check: every region contains whole tiles of the 8x8 tile grid that
-experiments/m71/data was built on; for those tiles among the stored ones
+experiments/m71/data/legacy was built on; for those tiles among the stored ones
 (patch_indices.pt), the catalog must match pruned_*_magcut.pt.
 
 Writes data/real_truth.pt.
@@ -37,7 +37,7 @@ FRAME = "/data/scratch/twhit/m71/6895/3/52/frame-r-006895-3-0052.fits"
 ORIGIN = (900.0, 1728.0)  # (row, col) of full_image.pt in the SDSS frame
 SHAPE = (320, 160)
 MAG_CUT = 24.0
-M71_DATA = os.path.join(os.path.dirname(__file__), "..", "m71", "data")
+M71_DATA = os.path.join(os.path.dirname(__file__), "..", "m71", "data", "legacy")
 
 
 def mag_to_nmgy(mag):
@@ -59,7 +59,7 @@ def full_catalog():
 
 
 def check_against_m71_tiles(locs, mags, origins, rd):
-    """Compare with the per-tile catalogs of experiments/m71/data."""
+    """Compare with the per-tile catalogs of experiments/m71/data/legacy."""
     idx = torch.load(os.path.join(M71_DATA, "patch_indices.pt"))
     t_counts = torch.load(os.path.join(M71_DATA, "pruned_counts_magcut.pt"))
     t_locs = torch.load(os.path.join(M71_DATA, "pruned_locs_magcut.pt"))
@@ -118,7 +118,7 @@ def main():
     locs, mags, fluxes = full_catalog()
 
     n_checked = check_against_m71_tiles(locs, mags, origins, rd)
-    print(f"matches experiments/m71/data on {n_checked} contained tiles")
+    print(f"matches experiments/m71/data/legacy on {n_checked} contained tiles")
     assert n_checked > 0
 
     out = dict(locs=[], mags=[], fluxes=[], magcut=[], origins=origins, pad=pad)

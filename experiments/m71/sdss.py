@@ -39,7 +39,7 @@ def load_frame():
         calib = f[1].data.astype(np.float64)
         s = f[2].data
         small, sx, sy = s["ALLSKY"][0], s["XINTERP"][0], s["YINTERP"][0]
-    # the sky as the project has always built it (experiments/m71/survey_utils):
+    # the sky as the project has always built it (experiments/deprecated/m71_checkerboard_v1/survey_utils):
     # nearest-neighbour lookup of the coarse sky image
     rows, cols = np.arange(small.shape[0]), np.arange(small.shape[1])
     interp = RegularGridInterpolator((rows, cols), small, method="nearest")

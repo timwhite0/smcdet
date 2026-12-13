@@ -3,7 +3,7 @@
 Coordinates: (row, col) pixel coordinates of SDSS frame 6895-3-0052 (r band),
 with (0, 0) the corner of the first pixel, so pixel (i, j) covers
 [i, i+1) x [j, j+1). The target region is rows [900, 1220), cols [1728, 1888)
-of that frame (experiments/m71/data/full_image.pt).
+of that frame (experiments/m71/data/legacy/full_image.pt).
 """
 
 import os
@@ -22,8 +22,9 @@ DATA = os.path.join(HERE, "data")
 M71_DATA = os.environ.get("SMCDET_M71_DATA", "/data/scratch/twhit/m71")
 HUBBLE = os.path.join(M71_DATA, "hlsp_acsggct_hst_acs-wfc_ngc6838_r.rdviq.cal.adj.zpt")
 FRAME = os.path.join(M71_DATA, "6895", "3", "52", "frame-r-006895-3-0052.fits")
-OLD_PARAMS = os.path.join(HERE, "..", "m71", "data", "params.pkl")
-TARGET_IMAGE = os.path.join(HERE, "..", "m71", "data", "full_image.pt")
+# files of the first M71 experiments (kept untracked in data/legacy)
+OLD_PARAMS = os.path.join(DATA, "legacy", "params.pkl")
+TARGET_IMAGE = os.path.join(DATA, "legacy", "full_image.pt")
 
 TARGET_ORIGIN = (900, 1728)  # (row, col) of the target's corner in the frame
 TARGET_SHAPE = (320, 160)

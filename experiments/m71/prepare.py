@@ -48,7 +48,7 @@ from common import (  # noqa: E402
 D_MAX = 24
 EXCESS_TOL = 0.5  # sigma per pixel
 BASELINE_EXCLUSION = 30  # px from any saturated star
-PSF_RADIUS = 16  # the PSF was fit with this radius (experiments/m71/m71.ipynb)
+PSF_RADIUS = 16  # the PSF was fit with this radius (experiments/deprecated/m71_checkerboard_v1/m71.ipynb)
 SAT_PSF_RADIUS = 32
 REACH = 40  # render stars within this many px of the target
 

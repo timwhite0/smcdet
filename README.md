@@ -35,11 +35,11 @@ uv sync
 | Path | Contents |
 |---|---|
 | `smcdet/` | The package. `checkerboard.py` holds the checkerboard sampler (`run_checkerboard`); `tempered.py` the tempered SMC sampler run on each tile, with its pixel model and Metropolis–Hastings moves; `cells.py` the layout of source slots; `prior.py` and `distributions.py` the catalog prior and flux distributions. |
-| `experiments/m71region/` | The experiments of the manuscript (see below). |
+| `experiments/m71/` | The experiments of the manuscript (see below). |
 | `tests/` | Unit tests. Run them with `python -m pytest tests`. |
 | `manuscript/` | The LaTeX source of the manuscript. |
 
-The main scripts of `experiments/m71region/`, in the order they are used:
+The main scripts of `experiments/m71/`, in the order they are used:
 
 | Script | Purpose |
 |---|---|
@@ -50,7 +50,7 @@ The main scripts of `experiments/m71region/`, in the order they are used:
 | `evaluate.py`, `padding_study.py`, `real_eval.py` | Score the runs (calibration, source counts, precision and recall) for synthetic images and for real regions. |
 | `paper_figures.py` | Draw the manuscript's figures. |
 
-Datasets, results and figures are written under `experiments/m71region/` in `data/`, `results/` and `results/figures/`, which are not tracked.
+Datasets, results and figures are written under `experiments/m71/` in `data/`, `results/` and `results/figures/`, which are not tracked.
 
 #### Data
 

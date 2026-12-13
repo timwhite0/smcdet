@@ -1,4 +1,4 @@
-"""Tests of the misspecification study's tools (experiments/m71region):
+"""Tests of the misspecification study's tools (experiments/m71):
 the pixel partition and its guard, the SDSS frame reader, and the forced
 photometry (recovery of fluxes, a common position shift and tied-group
 scales on simulated images with the instrument's noise)."""
@@ -9,9 +9,7 @@ import sys
 import numpy as np
 import pytest
 
-sys.path.insert(
-    0, os.path.join(os.path.dirname(__file__), "..", "experiments", "m71region")
-)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "experiments", "m71"))
 
 import photometry as ph  # noqa: E402
 import regions as rg  # noqa: E402

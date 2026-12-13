@@ -7,7 +7,7 @@ from smcdet.cells import Rect, TileLayout
 from smcdet.prior import CellPrior
 from smcdet.tempered import PixelModel, PixelTerm, TemperedSMC
 
-# M71 parameters (experiments/m71/data/params.pkl), hard-coded so tests are
+# M71 parameters (experiments/m71/data/legacy/params.pkl), hard-coded so tests are
 # self-contained
 M71 = dict(
     background=104.1486587524414,

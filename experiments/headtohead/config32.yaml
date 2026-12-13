@@ -2,8 +2,8 @@
 # settings as config.yaml; select with H2H_CONFIG=config32.yaml.
 
 paths:
-  params: ../m71/data/params.pkl
-  full_image: ../m71/data/full_image.pt
+  params: ../m71/data/legacy/params.pkl
+  full_image: ../m71/data/legacy/full_image.pt
   data: data32
   results: results32
 

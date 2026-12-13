@@ -8,7 +8,7 @@ than r = 22 on held-out tuning images, then one run per test image with the
 chosen setting. sep.extract arguments are identical to that script.
 
 Tuning images (disjoint from the test images):
-    real:  all 8x8 tiles of experiments/m71/data/full_image.pt that do not
+    real:  all 8x8 tiles of experiments/m71/data/legacy/full_image.pt that do not
            overlap any selected region +/- its margin, whose pixels are below
            regions.max_pixel, and that contain no star brighter than r = 14
            (saturated in SDSS); truth from data/real_truth.pt's full catalog
