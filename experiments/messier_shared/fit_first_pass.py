@@ -64,11 +64,12 @@ def main():
     )
     print(f"analysis pixels: {report['analysis_pixels']}; saturated stars absent from the catalog: {report['extra_saturated']}")  # fmt: skip
 
-    # ---- pass 1: every star with V < 23 free, shifts for bright stars
+    # ---- pass 1: every star with V < 23 (free_v) free, shifts for bright stars
     fV = np.where(valid, 10 ** ((22.5 - np.minimum(V, 40)) / 2.5), 0.0)
     T = mc.star_table(S, fV * mc.flux_guess_scale())
     psf = ph.KLPsfRenderer()
-    free = np.nan_to_num(T["V"], nan=0) < 23
+    free_v = mc.free_limits()[2]  # 23 unless the cluster's field.py says otherwise
+    free = np.nan_to_num(T["V"], nan=0) < free_v
     shift_sel = (T["V"] >= 14.5) & (T["V"] < 19) & ~T["saturated"]
     o = mc.fit(S, T, psf, free, shift=shift_sel)
     se = mc.flux_se(o)
@@ -190,7 +191,7 @@ def main():
     # ---- d. completeness
     pred = np.where(valid, 10 ** ((22.5 - law_mag(np.minimum(V, 40), VI)) / 2.5), 0.0)
     T2 = mc.star_table(S, pred)
-    o2 = mc.fit(S, T2, psf, np.nan_to_num(T2["V"], nan=0) < 23, bg="block")
+    o2 = mc.fit(S, T2, psf, np.nan_to_num(T2["V"], nan=0) < free_v, bg="block")
     pr, pc = o2["pix"]
     F = S["F"]
     R, C = F["counts"].shape

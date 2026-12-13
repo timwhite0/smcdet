@@ -33,6 +33,21 @@ GROUP_EDGES = [
 T0 = time.time()
 
 
+def free_limits():
+    """(FREE_V, SHIFT_V) of the main fit, the first pass's limit for free
+    fluxes, and the V bins of the tied groups: the defaults (M71's) unless the
+    cluster's field.py sets FREE_V, SHIFT_V, FIRST_PASS_FREE_V or GROUP_EDGES
+    (a crowded field needs brighter limits: the fits solve a dense system in
+    the free stars)."""
+    f = cluster.field()
+    return (
+        getattr(f, "FREE_V", FREE_V),
+        getattr(f, "SHIFT_V", SHIFT_V),
+        getattr(f, "FIRST_PASS_FREE_V", 23),
+        getattr(f, "GROUP_EDGES", GROUP_EDGES),
+    )
+
+
 def flux_guess_scale():
     """First guess of a star's SDSS flux over 10^((22.5 - V) / 2.5), used in the
     first pass for the stars whose flux is held fixed (1 unless the cluster's
@@ -191,15 +206,17 @@ def setup(L=None):
     N = len(T["V"])
     tied = np.full(N, -1)
     k = 0
-    for a, b in zip(GROUP_EDGES[:-1], GROUP_EDGES[1:]):
+    edges = free_limits()[3]
+    for a, b in zip(edges[:-1], edges[1:]):
         s = valid & (V >= a) & (V < b) & ~T["saturated"][:n]
         med = np.median(VI[s])
         for side in (0, 1):
             tied[:n][s & ((VI < med) if side == 0 else (VI >= med))] = k
             k += 1
     Vn = np.nan_to_num(T["V"], nan=99)
-    free = (Vn < FREE_V) & ~T["saturated"]
-    shift = (Vn < SHIFT_V) & ~T["saturated"]
+    free_v, shift_v = free_limits()[:2]
+    free = (Vn < free_v) & ~T["saturated"]
+    shift = (Vn < shift_v) & ~T["saturated"]
     return S, T, tied, free, shift
 
 

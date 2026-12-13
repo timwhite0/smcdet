@@ -44,6 +44,7 @@ RADIUS = 16
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--guess-law", help="JSON file of the conversion used for the first guesses of the fluxes (default: the first pass's, data/colour_law_step1.json)")  # fmt: skip
+    ap.add_argument("--fixed-slope", type=float, help="hold the conversion's slope at this value and fit only its intercept (for a field with too few isolated stars to measure the slope)")  # fmt: skip
     args = ap.parse_args()
     with open(args.guess_law or cluster.data("colour_law_step1.json")) as fh:
         guess = json.load(fh)
@@ -111,9 +112,15 @@ def main():
     semag = 1.0857 * se[sel] / flux[sel]
     sel, semag = sel[semag < 0.05], semag[semag < 0.05]
     dm, col = 22.5 - 2.5 * np.log10(flux[sel]) - V[sel], VI[sel]
-    c, s, _ = robust_poly(col, dm, 1)
     blk = S["block"][np.floor(cat_locs[sel, 0]).astype(int), np.floor(cat_locs[sel, 1]).astype(int)]  # fmt: skip
-    bs = block_bootstrap(blk, lambda idx: robust_poly(col[idx], dm[idx], 1)[0])
+    if args.fixed_slope is None:
+        c, s, _ = robust_poly(col, dm, 1)
+        bs = block_bootstrap(blk, lambda idx: robust_poly(col[idx], dm[idx], 1)[0])
+    else:  # intercept only
+        b = args.fixed_slope
+        c = np.array([b, robust_poly(col, dm - b * col, 0)[0][0]])
+        bi = block_bootstrap(blk, lambda idx: robust_poly(col[idx], dm[idx] - b * col[idx], 0)[0])  # fmt: skip
+        bs = np.column_stack([np.full(len(bi), b), bi[:, 0]])
     res = dm - np.polyval(c, col)
     br = V[sel] < 19
     intrinsic = float(np.sqrt(max(mad(res[br]) ** 2 - np.median(semag[br] ** 2), 0.0)))
@@ -123,7 +130,12 @@ def main():
                psf="empirical PSF, unit sum over the 33 x 33 pixels around the star", n=int(len(sel)),
                step1_at_1=float(old["intercept"] + old["slope"]),
                intercept_se=float(bs[:, 1].std()), slope_se=float(bs[:, 0].std()), at_1=float(np.polyval(c, 1.0)), at_1_se=float(np.polyval(bs.T, 1.0).std()))  # fmt: skip
+    if args.fixed_slope is not None:
+        law["slope_fixed"] = True
     rep["colour_law"] = law
+    # the stars of the conversion fit (for paper_figures.py conversion)
+    with open(os.path.join(OUT, "colour_law_stars.pkl"), "wb") as f:
+        pickle.dump(dict(dm=dm, col=col, V=V[sel], semag=semag, blk=blk, locs=cat_locs[sel], coef=np.asarray(c), res=res), f)  # fmt: skip
     rep["colour_law_step1"] = old
     mc.log(f"r - V = {law['intercept']:.4f} ({law['intercept_se']:.4f}) + {law['slope']:.4f} ({law['slope_se']:.4f}) (V - I), n = {law['n']}; at V - I = 1: {law['at_1']:+.4f} ({law['at_1_se']:.4f}); scatter of bright stars {mad(res[br]):.4f}, conversion scatter <= {intrinsic:.4f} mag. Under the pipeline PSF (step 1): {old['intercept']:.4f} + {old['slope']:.4f} (V - I)")  # fmt: skip
     with open(os.path.join(HERE, "data", "colour_law.json"), "w") as f:

@@ -24,6 +24,21 @@ Flux limits: the cluster's DETECTION_MAG to r = UPPER_MAG, above the brightest
 unsaturated star.
 
 Writes data/params_r.pkl and results/analysis/params_r.json.
+
+A cluster whose density varies steeply across its field (M2) sets
+PRIOR_CENTRE = (row, col) in its field.py. The prior is then fitted for one
+region at a time (the target, and each development window), from stars at
+the region's own distances from that centre: the region's pixels are binned
+by distance (PRIOR_BINS bins holding equal numbers of its pixels), and each
+star of the fit region counts with weight
+
+    (the region's pixels in the star's bin) / (the fit region's pixels in it),
+
+so the weighted stars have the region's distribution of distances. The fit
+region then also leaves out the region itself with regions.GAP pixels around
+it, and always the target and its gap. This uses the region's outline only,
+never its stars or pixels. The development windows' fits go to
+data/params_r_<name>.pkl.
 """
 
 import json
@@ -92,10 +107,11 @@ def pareto_mle(f, lower, upper):
     return a, 1 / np.sqrt(info)
 
 
-def broken_pareto_mle(f, lower, upper):
+def broken_pareto_mle(f, lower, upper, w=None):
     """MLE of a two-segment power law on [lower, upper], continuous at the
     break (smcdet.distributions.TruncatedBrokenPareto): slope alpha below the
     break, alpha2 above. Returns (alpha, alpha2, break, log-likelihood).
+    w: optional weights of the stars (weighted likelihood).
 
     The slope below the break is bounded away from 0 (0.01); a value at the
     bound means the faint end is flat in log flux.
@@ -111,7 +127,7 @@ def broken_pareto_mle(f, lower, upper):
         c2 = (a2 - a1) * lb
         z = mass(a1, lower, br) + np.exp(c2) * mass(a2, br, upper)
         lp = np.where(lf < lb, -(a1 + 1) * lf, c2 - (a2 + 1) * lf) - np.log(z)
-        return -lp.sum()
+        return -lp.sum() if w is None else -(w * lp).sum()
 
     best = None
     bounds = [(0.01, 3.0), (0.01, 5.0), (np.log(lower * 2), np.log(upper / 2))]
@@ -144,6 +160,64 @@ def tile_counts(locs, mask, T):
     return np.array(counts)
 
 
+PRIOR_BINS = 12  # distance bins of a region, for a cluster with PRIOR_CENTRE
+
+
+def matched_weights(rect, mask, centre, bins=PRIOR_BINS):
+    """For a cluster with PRIOR_CENTRE: (fit mask for the region, function
+    giving each location's weight, report). See the module's docstring."""
+    from messier_shared import regions as rg
+
+    rows, cols = mask.shape
+    r0, r1, c0, c1 = rect
+    m = mask & ~rg.forbidden()
+    g = rg.GAP
+    m[max(r0 - g, 0) : r1 + g, max(c0 - g, 0) : c1 + g] = False
+    rr, cc = np.mgrid[0:rows, 0:cols]
+    rad = np.hypot(rr + 0.5 - centre[0], cc + 0.5 - centre[1])
+    own = rad[r0:r1, c0:c1].ravel()
+    edges = np.quantile(own, np.linspace(0, 1, bins + 1))
+    edges[0], edges[-1] = edges[0] - 1e-9, edges[-1] + 1e-9
+    t = np.histogram(own, edges)[0].astype(float)
+    f = np.histogram(rad[m], edges)[0].astype(float)
+    if (f < 200).any():
+        raise SystemExit(f"a distance bin of {rect} has only {f.min():.0f} px of fit region")  # fmt: skip
+    ratio = t / f
+
+    def weight(locs):
+        d = np.hypot(locs[:, 0] - centre[0], locs[:, 1] - centre[1])
+        b = np.searchsorted(edges, d, side="right") - 1
+        ok = (b >= 0) & (b < bins)
+        return np.where(ok, ratio[np.clip(b, 0, bins - 1)], 0.0)
+
+    info = dict(bin_edges=edges.tolist(), region_px=t.tolist(), fit_px=f.tolist())
+    return m, weight, info
+
+
+def fit_matched(rect, base_mask, shape, lower, upper, centre):
+    """The prior of one region of a cluster with PRIOR_CENTRE: dict by truth
+    version, as main()'s `out`, with the weighted counts' effective size."""
+    mask, weight, info = matched_weights(rect, base_mask, centre)
+    area = (rect[1] - rect[0]) * (rect[3] - rect[2])
+    out = {}
+    for v in truth.VERSIONS:
+        c = truth.catalog(v)
+        a, b = np.floor(c["locs"]).astype(int).T
+        ok = (a >= 0) & (a < shape[0]) & (b >= 0) & (b < shape[1])
+        inreg = np.zeros(len(a), bool)
+        inreg[ok] = mask[a[ok], b[ok]]
+        sel = inreg & (c["flux"] >= lower)
+        f, w = c["flux"][sel], weight(c["locs"][sel])
+        f, w = f[w > 0], w[w > 0]
+        over = f > upper
+        n_over = float(w[over].sum())
+        f, w = f[~over], w[~over]
+        a1, a2, brk, _ = broken_pareto_mle(f, lower, upper, w=w)
+        out[v] = dict(n=float(w.sum()), stars_used=int(len(f)), effective_n=float(w.sum() ** 2 / (w**2).sum()), over_upper=n_over, mu=float(w.sum() / area), flux_alpha=float(a1), flux_alpha2=float(a2), flux_break=float(brk))  # fmt: skip
+        print(f"  {v}: {len(f)} stars, weighted count {w.sum():.1f} (effective {out[v]['effective_n']:.0f}) for {area} px^2: density {out[v]['mu']:.5f} per px^2; power law {a1:.4f} below {brk:.2f} nmgy (r = {22.5 - 2.5 * np.log10(brk):.2f}), {a2:.4f} above")  # fmt: skip
+    return out, info
+
+
 def main():
     model = rd.pixel_model()
     locs_h, mags_h, _ = common.hubble_catalog()
@@ -153,7 +227,18 @@ def main():
     lower, upper = float(common.mag_to_nmgy(common.DETECTION_MAG)), float(common.mag_to_nmgy(UPPER_MAG))  # fmt: skip
     rep = dict(fit_region_area=area, flux_lower=lower, flux_upper=upper)
     out = {}
-    for v in truth.VERSIONS:
+    centre = getattr(cluster.field(), "PRIOR_CENTRE", None)
+    extra = {}
+    if centre is not None:
+        from messier_shared import regions as rg
+
+        print(f"target {rg.TEST}:")
+        out, rep["matching"] = fit_matched(rg.TEST, mask, shape, lower, upper, centre)
+        for name, rect in rd.REGIONS.items():
+            print(f"{name} {rect}:")
+            extra[name], rep[f"matching_{name}"] = fit_matched(rect, mask, shape, lower, upper, centre)  # fmt: skip
+            rep[f"prior_{name}"] = extra[name]
+    for v in truth.VERSIONS if centre is None else ():
         c = truth.catalog(v)
         a, b = np.floor(c["locs"]).astype(int).T
         ok = (a >= 0) & (a < shape[0]) & (b >= 0) & (b < shape[1])
@@ -166,9 +251,23 @@ def main():
         out[v] = dict(n=int(len(f)), over_upper=n_over, mu=len(f) / area, flux_alpha=float(a1), flux_alpha2=float(a2), flux_break=float(brk))  # fmt: skip
         print(f"{v}: {len(f)} stars with {lower:.4f} <= flux <= {upper:.0f} in {area} px^2 ({n_over} brighter): density {len(f) / area:.5f} per px^2; power law {a1:.4f} below {brk:.2f} nmgy (r = {22.5 - 2.5 * np.log10(brk):.2f}), {a2:.4f} above")  # fmt: skip
     rep["prior"] = out
-    p = out["law"]
     F = sdss.load_frame()
-    params = dict(
+    os.makedirs(cluster.data(), exist_ok=True)
+    for name, o in extra.items():
+        with open(cluster.data(f"params_r_{name}.pkl"), "wb") as f:
+            pickle.dump(_params(o["law"], lower, upper, F, model), f)
+        print(f"wrote data/params_r_{name}.pkl")
+    params = _params(out["law"], lower, upper, F, model)
+    with open(cluster.data("params_r.pkl"), "wb") as f:
+        pickle.dump(params, f)
+    os.makedirs(cluster.results("analysis"), exist_ok=True)
+    with open(cluster.results("analysis", "params_r.json"), "w") as f:
+        json.dump(rep, f, indent=1)
+    print("wrote data/params_r.pkl")
+
+
+def _params(p, lower, upper, F, model):
+    return dict(
         flux_alpha=p["flux_alpha"], flux_alpha2=p["flux_alpha2"], flux_break=p["flux_break"],
         flux_lower=lower, flux_upper=upper, flux_detection_threshold=lower, counts_rate=p["mu"],
         background=float(np.median(F["sky"]) + model["background_offset"]),
@@ -176,13 +275,6 @@ def main():
         psf_radius=model["psf_radius"], gain=float(model["gain"]), dark_variance=float(model["dark_variance"]),
         noise_c=float(model["noise_c"]),
     )  # fmt: skip
-    os.makedirs(cluster.data(), exist_ok=True)
-    with open(cluster.data("params_r.pkl"), "wb") as f:
-        pickle.dump(params, f)
-    os.makedirs(cluster.results("analysis"), exist_ok=True)
-    with open(cluster.results("analysis", "params_r.json"), "w") as f:
-        json.dump(rep, f, indent=1)
-    print("wrote data/params_r.pkl")
 
 
 if __name__ == "__main__":

@@ -76,8 +76,8 @@ def main():
             ax.set_xlim(zc)
             ax.set_ylim(zr[1], zr[0])
             ax.text((c0 + c1) / 2, (r0 + r1) / 2, f"target\n{r1 - r0} x {c1 - c0}\n(not shown)", ha="center", va="center", fontsize=9, color=INK)  # fmt: skip
-            ax.text(rg.DEV_DENSE[3] + 6, (rg.DEV_DENSE[0] + rg.DEV_DENSE[1]) / 2, "dense dev\n320 x 112", va="center", fontsize=9, color=C_DENSE, bbox=dict(fc="white", ec="none", alpha=0.8, pad=1.5))  # fmt: skip
-            ax.text((rg.DEV_SPARSE[2] + rg.DEV_SPARSE[3]) / 2, rg.DEV_SPARSE[1] + 8, "sparse dev, 80 x 272", ha="center", va="top", fontsize=9, color=C_SPARSE, bbox=dict(fc="white", ec="none", alpha=0.8, pad=1.5))  # fmt: skip
+            ax.text(rg.DEV_DENSE[3] + 6, (rg.DEV_DENSE[0] + rg.DEV_DENSE[1]) / 2, f"dense dev\n{rg.DEV_DENSE[1] - rg.DEV_DENSE[0]} x {rg.DEV_DENSE[3] - rg.DEV_DENSE[2]}", va="center", fontsize=9, color=C_DENSE, bbox=dict(fc="white", ec="none", alpha=0.8, pad=1.5))  # fmt: skip
+            ax.text((rg.DEV_SPARSE[2] + rg.DEV_SPARSE[3]) / 2, rg.DEV_SPARSE[1] + 8, f"sparse dev, {rg.DEV_SPARSE[1] - rg.DEV_SPARSE[0]} x {rg.DEV_SPARSE[3] - rg.DEV_SPARSE[2]}", ha="center", va="top", fontsize=9, color=C_SPARSE, bbox=dict(fc="white", ec="none", alpha=0.8, pad=1.5))  # fmt: skip
             ax.set_title("Area covered by the Hubble catalog", fontsize=10.5, color=INK)
         else:
             rect(ax, (zr[0], zr[1], zc[0], zc[1]), GREY, lw=1, ls="--")

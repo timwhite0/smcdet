@@ -11,7 +11,9 @@ All coordinates are frame (row, col), as in common.py.
            target pixels beyond what the catalog already gives.
   OUTSIDE  every on-frame pixel at least EDGE pixels inside the Hubble
            footprint and outside target + gap. Diagnostics and model fitting
-           use these pixels only.
+           use these pixels only. A cluster's field.py may set a wider EDGE,
+           and FIT_EXCLUDE = (row, col, radius) to leave out a disc (a core
+           too crowded to fit).
   blocks   OUTSIDE is cut into 64 x 64 blocks in a checkerboard: "fit" blocks
            estimate parameters, "validate" blocks check them. Blocks, not
            pixels, are also the resampling unit for standard errors, because
@@ -66,10 +68,19 @@ def forbidden():
 
 def outside():
     """Boolean [R, C]: the pixels diagnostics and fitting may use."""
+    f = cluster.field()
     inside = ndimage.binary_erosion(
-        footprint(), structure=np.ones((3, 3), bool), iterations=EDGE
+        footprint(),
+        structure=np.ones((3, 3), bool),
+        iterations=getattr(f, "EDGE", EDGE),
     )
-    return inside & ~forbidden()
+    out = inside & ~forbidden()
+    disc = getattr(f, "FIT_EXCLUDE", None)
+    if disc is not None:
+        R, C = out.shape
+        rr, cc = np.mgrid[0:R, 0:C]
+        out &= np.hypot(rr + 0.5 - disc[0], cc + 0.5 - disc[1]) >= disc[2]
+    return out
 
 
 def block_ids():

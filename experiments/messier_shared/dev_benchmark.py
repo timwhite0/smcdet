@@ -57,8 +57,12 @@ from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 SIZE, SIM_SEED = 64, 1
 # offsets (row, col) of the chunks within each region: multiples of 32, so
 # tiles and checkerboard colors coincide with the full-region run's
-OFFSETS = dict(
-    dense=[(64 * i, 32) for i in range(5)], sparse=[(0, 64 * j) for j in range(4)]
+OFFSETS = getattr(
+    cluster.field(),
+    "BENCH_OFFSETS",  # M71's windows are 320 x 112 and 80 x 272:
+    dict(
+        dense=[(64 * i, 32) for i in range(5)], sparse=[(0, 64 * j) for j in range(4)]
+    ),
 )
 OUT = os.path.join(HERE, "results", "analysis", "benchmark")
 FIGS = os.path.join(HERE, "results", "figures", "benchmark")

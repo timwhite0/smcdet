@@ -27,10 +27,14 @@ from messier_shared.common import load_params  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 SHARED = os.path.dirname(os.path.abspath(__file__))
+from messier_shared import study  # noqa: E402
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 NUM, SEED0, SHAPE = 32, 3000, (64, 64)
-SLOT_DENSITY, LATENT_PAD = 10 / 64, 12
+# the images are drawn from the slot prior of the official configuration
+# (10 / 64 slots per square pixel for M71), reaching 12 pixels beyond the image
+SLOT_DENSITY = study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY)
+LATENT_PAD = 12
 DEV = ("new_real_dense", "new_real_sparse")
 
 

@@ -74,7 +74,10 @@ def pixel_model():
 def world_model():
     """The pixel model the simulated worlds are drawn from: a frozen copy of
     the chosen model, so that the worlds do not change if the model is refitted."""
-    with open(cluster.data("pixel_model_world.pkl"), "rb") as f:
+    path = cluster.data("pixel_model_world.pkl")
+    if not os.path.exists(path):  # a cluster without a frozen copy: the fitted model
+        return pixel_model()
+    with open(path, "rb") as f:
         return pickle.load(f)
 
 
