@@ -10,10 +10,20 @@ NAME = "M2"
 SDSS_RUN, SDSS_CAMCOL, SDSS_FIELD = 2583, 2, 136  # r band
 HUBBLE_FILE = "hlsp_acsggct_hst_acs-wfc_ngc7089_r.rdviq.cal.adj.zpt"
 
-# The target and the development windows are not chosen yet. Until TARGET is
-# set, the shared code only reads the frame, masks and catalog: fitting,
-# dataset building and the sampler refuse to run.
-TARGET = None
-DEV = {}
+# The target (chosen 2026-12-13 from the catalog and the pipeline's masks,
+# before any image pixel in it was read). Frozen: nothing is fitted, tuned or
+# inspected inside it or within regions.GAP pixels of it. It contains the
+# 100 x 100 region of earlier work on this frame (EARLIER_REGION; the BLISS
+# case study case_studies/spatial_tiling/m2), which results are also scored on.
+TARGET = (630, 742, 298, 410)  # 112 x 112
+EARLIER_REGION = (630, 730, 310, 410)  # 100 x 100
+
+# development windows, outside the target and its gap: one sparser and one
+# denser than the target (catalog stars with V < 24 per square pixel: 0.155
+# and 0.362, against 0.221 in the target)
+DEV = dict(
+    dense=(1040, 1152, 256, 368),  # 112 x 112
+    sparse=(1016, 1128, 400, 512),  # 112 x 112
+)
 
 DETECTION_MAG = 24.0  # provisional (M71's); set when the prior is fitted
