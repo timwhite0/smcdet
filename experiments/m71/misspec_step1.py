@@ -15,7 +15,7 @@ star's flux in the frame's own calibration, to compare with the catalog.
   d. Catalog completeness: bright light with no catalog star, and bright
      catalog stars with no light.
 
-Writes results/misspec/step1.json, step1.pkl and figures/misspec_step1.png.
+Writes results/analysis/step1.json, step1.pkl and figures/misspec_step1.png.
 """
 
 import json
@@ -39,7 +39,7 @@ from messier_shared import photometry as ph  # noqa: E402
 from messier_shared import regions as rg  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec")
+OUT = os.path.join(HERE, "results", "analysis")
 MAG_EDGES = [14, 17, 19, 20, 21, 22, 23, 24]
 GROUP_EDGES = [19, 20, 21, 22, 23, 24, 25, 26, 40]
 

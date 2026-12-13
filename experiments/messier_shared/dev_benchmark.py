@@ -11,7 +11,7 @@ prepared exactly like a real image.
 
     dev_benchmark.py build                    datasets bench_<region>_<i>
     dev_benchmark.py check                    simulated pixels against the model
-    dev_benchmark.py launch --gpus G [G ...]  misspec_run.py on the chunks
+    dev_benchmark.py launch --gpus G [G ...]  run_sampler.py on the chunks
     dev_benchmark.py score                    benchmark (truth: the catalog the
                                               image was drawn from, and the one
                                               with the conversion's error added)
@@ -47,7 +47,7 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
@@ -60,7 +60,7 @@ SIZE, SIM_SEED = 64, 1
 OFFSETS = dict(
     dense=[(64 * i, 32) for i in range(5)], sparse=[(0, 64 * j) for j in range(4)]
 )
-OUT = os.path.join(HERE, "results", "misspec", "benchmark")
+OUT = os.path.join(HERE, "results", "analysis", "benchmark")
 FIGS = os.path.join(HERE, "results", "figures", "benchmark")
 
 
@@ -135,7 +135,7 @@ def launch(gpus):
         mine = names[j :: len(gpus)]
         if not mine:
             continue
-        cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        cmd = [sys.executable, os.path.join(SHARED, "run_sampler.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
         log = open(os.path.join(logs, f"bench_gpu{g}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
         print(f"pid {p.pid}: GPU {g}: {' '.join(mine)}")
@@ -285,7 +285,7 @@ def diag_launch(gpus):
         mine = names[j :: len(gpus)]
         if not mine:
             continue
-        cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        cmd = [sys.executable, os.path.join(SHARED, "run_sampler.py"), *mine, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
         log = open(os.path.join(logs, f"diag_gpu{g}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
         print(f"pid {p.pid}: GPU {g}: {' '.join(mine)}")

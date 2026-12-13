@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import padding_study as ps  # noqa: E402
 
 from smcdet.checkerboard import checkerboard_color  # noqa: E402

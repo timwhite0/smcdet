@@ -5,7 +5,7 @@
     final_eval.py generate                 the images final_syn_<k> (seeds 3000 + k),
                                            from the 40-slot prior out to 12 pixels
     final_eval.py launch --gpus A B C D [--dev-gpus E F]
-                                           misspec_run.py on the images, image k on
+                                           run_sampler.py on the images, image k on
                                            GPU k mod 4 so they finish in order, and
                                            on the development regions
 
@@ -56,7 +56,7 @@ def launch(gpus, dev_gpus):
     jobs = [(g, [f"final_syn_{k}" for k in range(j, NUM, len(gpus))], f"final_syn_gpu{g}") for j, g in enumerate(gpus)]  # fmt: skip
     jobs += [(g, [name], f"final_{name}") for g, name in zip(dev_gpus, DEV)]
     for g, names, tag in jobs:
-        cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), *names, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+        cmd = [sys.executable, os.path.join(SHARED, "run_sampler.py"), *names, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
         log = open(os.path.join(logs, f"{tag}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
         print(f"pid {p.pid}: GPU {g}: {' '.join(names)}")

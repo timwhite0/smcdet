@@ -14,9 +14,9 @@ summed over 32-pixel blocks (the resampling unit):
 Cells with fewer than half their pixels valid are left out of the coverages.
 Sources on masked pixels are dropped on both sides, as in evaluate.py.
 
-    misspec_eval.py RUN [RUN ...] [--truth law capped perturbed old]
+    score_runs.py RUN [RUN ...] [--truth law capped perturbed old]
 
-where RUN is a file name in results/misspec_runs/ (without .pt); several
+where RUN is a file name in results/runs/ (without .pt); several
 runs are pooled (their blocks are concatenated).
 """
 
@@ -38,7 +38,7 @@ from messier_shared import regions_data as rd  # noqa: E402
 def __getattr__(name):
     """RUNS: the cluster's folder of sampler runs (see cluster.py)."""
     if name == "RUNS":
-        return cluster.results("misspec_runs")
+        return cluster.results("runs")
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -143,7 +143,7 @@ def criteria(sums, reps=2000, seed=0):
 
 def load(run):
     o = torch.load(
-        cluster.results("misspec_runs", run + ".pt"),
+        cluster.results("runs", run + ".pt"),
         map_location="cpu",
         weights_only=False,
     )

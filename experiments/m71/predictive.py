@@ -5,7 +5,7 @@ chunks (never the target).
     predictive.py posterior RUN [RUN ...] [--num 100] [--name NAME]
     predictive.py prior [--num 4]
 
-posterior: for `num` posterior catalogs of each run (results/misspec_runs),
+posterior: for `num` posterior catalogs of each run (results/runs),
 the image the model expects (catalog sources, fixed light, background) and
 one replicate image drawn from the model's noise about it. Compared on
 unmasked pixels:
@@ -30,7 +30,7 @@ prior: 0.1 / 0.5 / 0.9 quantiles of pixel intensity within 16 x 16 tiles,
 each real development region against images of the same size simulated from
 the final prior (40 slots per tile, out to 12 pixels).
 
-Writes results/figures/predictive/ and results/misspec/predictive/.
+Writes results/figures/predictive/ and results/analysis/predictive/.
 """
 
 import argparse
@@ -49,13 +49,13 @@ from messier_shared import cluster  # noqa: E402
 cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402
 from realism import QS, TILE, ks, tiles  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec", "predictive")
+OUT = os.path.join(HERE, "results", "analysis", "predictive")
 FIGS = os.path.join(HERE, "results", "figures", "predictive")
 INK, GREY, BLUE, ORANGE = "#191919", "#666666", "#257de0", "#f47230"
 LIGHT_EDGES = (0.0, 5.0, 20.0, 100.0, 500.0, float("inf"))  # star light / sky noise

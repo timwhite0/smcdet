@@ -11,7 +11,7 @@ is exact: the semi-synthetic value is what "no problem" looks like.
     gap_study.py truth     D: unmatched persistent sources against the catalog
 
 Standard errors resample 32 x 32 blocks (corr, where) or stars (psf).
-Writes results/misspec/gap/ and results/figures/gap/.
+Writes results/analysis/gap/ and results/figures/gap/.
 """
 
 import argparse
@@ -32,12 +32,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from messier_shared import dev_benchmark as db  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec", "gap")
+OUT = os.path.join(HERE, "results", "analysis", "gap")
 FIGS = os.path.join(HERE, "results", "figures", "gap")
 CONFIG, SIZE, BLOCK = db.CONFIG, db.SIZE, 32
 LIGHT_EDGES = (0.0, 1.0, 5.0, 20.0, 100.0, float("inf"))  # star light / sky noise

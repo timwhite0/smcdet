@@ -1,14 +1,14 @@
 #!/usr/bin/env python
-"""Manuscript figures and a report for runs on real regions (misspec_run.py).
+"""Manuscript figures and a report for runs on real regions (run_sampler.py).
 
     real_eval.py RUN [RUN ...] --name NAME [--truth law] [--block 32]
 
-RUN names a file of results/misspec_runs (without .pt). A real region is one
+RUN names a file of results/runs (without .pt). A real region is one
 image, so standard errors resample its 32 x 32 blocks (evaluate.block_metrics)
 rather than images; with several runs their blocks are pooled (different
 regions) and the figures describe them together. Writes
 results/figures/real/ms_NAME_{counts,coverage,matching,magbins}.png, a
-detection map per run and results/misspec/real/summary_NAME.pt.
+detection map per run and results/analysis/real/summary_NAME.pt.
 
 Blocks of one region are not independent (light and tiles cross them), and
 they differ systematically across the region: the standard errors describe
@@ -24,10 +24,10 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
-OUT = os.path.join(HERE, "results", "misspec", "real")
+OUT = os.path.join(HERE, "results", "analysis", "real")
 FIGS = os.path.join(HERE, "results", "figures", "real")
 
 

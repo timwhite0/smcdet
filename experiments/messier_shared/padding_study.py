@@ -21,7 +21,7 @@ Final evaluation (--study final): the chosen configuration (study.OFFICIAL) on
 32 held-out images from the same 40-slot prior (final_syn_<k>, seeds
 3000-3031). `watch` scores each run as it finishes and redraws the manuscript
 figures (results/figures/final_syn/ms_<config>_*.png, a detection map per
-image) and results/misspec/final/status.md, until every image is in.
+image) and results/analysis/final/status.md, until every image is in.
 
 All region measures use 8x8 regions (the only size inside one tile for both
 tile sizes). Standard errors are bootstrap over images, with the same
@@ -45,15 +45,15 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared.study import OFFICIAL  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
-RUNS = os.path.join(HERE, "results", "misspec_runs")
+RUNS = os.path.join(HERE, "results", "runs")
 STUDY = "padding"
 PREFIX = "new_syn"  # datasets PREFIX_<k>
-OUT = os.path.join(HERE, "results", "misspec", "padding")
+OUT = os.path.join(HERE, "results", "analysis", "padding")
 FIGS = os.path.join(HERE, "results", "figures", "padding")
 CONFIGS = [
     "P_t8_i0_l4",
@@ -89,13 +89,13 @@ def use(study):
     global STUDY, PREFIX, OUT, FIGS, CONFIGS, CURRENT, REFERENCE
     if study == "slots":
         STUDY, PREFIX = "slots", "s40_syn"
-        OUT = os.path.join(HERE, "results", "misspec", "slots")
+        OUT = os.path.join(HERE, "results", "analysis", "slots")
         FIGS = os.path.join(HERE, "results", "figures", "slots")
         CONFIGS, CURRENT, REFERENCE = SLOT_CONFIGS, None, "S40_t16_i4_l8"
     if study == "final":
         global IMAGES, MAPS
         STUDY, PREFIX = "final", "final_syn"
-        OUT = os.path.join(HERE, "results", "misspec", "final")
+        OUT = os.path.join(HERE, "results", "analysis", "final")
         FIGS = os.path.join(HERE, "results", "figures", "final_syn")
         CONFIGS, CURRENT, REFERENCE = [OFFICIAL], None, OFFICIAL
         IMAGES = list(range(32))
@@ -103,7 +103,7 @@ def use(study):
     if study == "settings":
         # scored under --study final; this study only tabulates and draws
         STUDY, PREFIX = "settings", "final_syn"
-        OUT = os.path.join(HERE, "results", "misspec", "final")
+        OUT = os.path.join(HERE, "results", "analysis", "final")
         FIGS = os.path.join(HERE, "results", "figures", "final_syn")
         CONFIGS, CURRENT, REFERENCE = list(SETTINGS), None, OFFICIAL
         IMAGES = list(range(32))
@@ -340,7 +340,7 @@ def table(figure=True, paper=None):
     if STUDY == "slots":
         # each configuration next to its 80-slot result (padding study,
         # different images: the standard error of a difference is unpaired)
-        pad_out = os.path.join(HERE, "results", "misspec", "padding")
+        pad_out = os.path.join(HERE, "results", "analysis", "padding")
         cmp_keys = [k for k, _ in cols] + match_keys + ["seconds", "iters", "cap_hit"]
         lines += ["", "40 slots minus 80 slots (padding study, different images; unpaired standard error; * = beyond 2 standard errors):", ""]  # fmt: skip
         lines.append("| configuration | " + " | ".join(dict(cols).get(k, k) for k in cmp_keys) + " |")  # fmt: skip

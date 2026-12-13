@@ -2,7 +2,7 @@
 """Misspecification study, step 2: where is the pixel model wrong?
 
 Uses only pixels outside the target and its gap. The catalog is turned into
-SDSS fluxes with the colour law of step 1 (results/misspec/step1.json), so
+SDSS fluxes with the colour law of step 1 (results/analysis/step1.json), so
 that errors of the truth are not mistaken for errors of the model.
 
   a. Noise. The per-pixel noise measured from second differences of sky-level
@@ -18,7 +18,7 @@ that errors of the truth are not mistaken for errors of the model.
   e. Diffuse light: the background each 64-pixel block needs, against the
      star light in the block.
 
-Writes results/misspec/step2.json and figures/misspec_step2.png.
+Writes results/analysis/step2.json and figures/misspec_step2.png.
 """
 
 import json
@@ -42,7 +42,7 @@ from messier_shared import photometry as ph  # noqa: E402
 from messier_shared import regions as rg  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec")
+OUT = os.path.join(HERE, "results", "analysis")
 RATE_EDGES = [104, 110, 118, 130, 150, 180, 230, 320, 500, 900, 2000, 5000, 60000]
 FAR = 60  # px from the nearest saturated star for the "far" pixel set
 GROUP_EDGES = [19, 20, 21, 22, 23, 24, 25, 26, 40]

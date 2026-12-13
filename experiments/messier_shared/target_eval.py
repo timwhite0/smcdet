@@ -5,7 +5,7 @@
                                  the same code path under a temporary name and
                                  compare it with the one on disk (must be equal)
     target_eval.py build         prepare the target for the new model
-                                 (data/misspec/new_real_target.pt); refuses to
+                                 (data/datasets/new_real_target.pt); refuses to
                                  overwrite
     target_eval.py check         checks of the inputs (no sampler output)
     target_eval.py launch --gpu G  run the chosen configuration, one seed
@@ -177,7 +177,7 @@ def check():
 def launch(gpu):
     logs = os.path.join(HERE, "logs")
     os.makedirs(logs, exist_ok=True)
-    cmd = [sys.executable, os.path.join(SHARED, "misspec_run.py"), NAME, "--gpu", str(gpu), "--config", CONFIG]  # fmt: skip
+    cmd = [sys.executable, os.path.join(SHARED, "run_sampler.py"), NAME, "--gpu", str(gpu), "--config", CONFIG]  # fmt: skip
     log = open(os.path.join(logs, f"final_{NAME}.log"), "a")
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
     print(f"pid {p.pid}: GPU {gpu}: {NAME} {CONFIG}")

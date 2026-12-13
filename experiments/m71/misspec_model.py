@@ -12,7 +12,7 @@ fit_prior.py (Hubble footprint outside the target, away from saturated
 stars). Flux limits: r = 24 (as before, but now in true r) to r = 13.5, above
 the brightest unsaturated star.
 
-Writes data/params_r.pkl and results/misspec/params_r.json.
+Writes data/params_r.pkl and results/analysis/params_r.json.
 """
 
 import json
@@ -77,8 +77,8 @@ def main():
     )  # fmt: skip
     with open(os.path.join(common.DATA, "params_r.pkl"), "wb") as f:
         pickle.dump(params, f)
-    os.makedirs(os.path.join(HERE, "results", "misspec"), exist_ok=True)
-    with open(os.path.join(HERE, "results", "misspec", "params_r.json"), "w") as f:
+    os.makedirs(os.path.join(HERE, "results", "analysis"), exist_ok=True)
+    with open(os.path.join(HERE, "results", "analysis", "params_r.json"), "w") as f:
         json.dump(rep, f, indent=1)
     print("wrote data/params_r.pkl")
 

@@ -18,7 +18,7 @@ The prior's density is the average of the fit region, so tile statistics of
 the dense region (denser than average) and the sparse one (sparser) are not
 expected to match exactly; the residuals do not depend on the prior.
 
-Writes results/figures/misspec_realism.png, results/misspec/realism.json.
+Writes results/figures/misspec_realism.png, results/analysis/realism.json.
 """
 
 import argparse
@@ -95,8 +95,8 @@ def main():
         out[reg] = r
         panels[reg] = (real_q, qo, qn, zo, zn)
         print(reg, json.dumps(r, indent=1))
-    os.makedirs(os.path.join(HERE, "results", "misspec"), exist_ok=True)
-    with open(os.path.join(HERE, "results", "misspec", "realism.json"), "w") as f:
+    os.makedirs(os.path.join(HERE, "results", "analysis"), exist_ok=True)
+    with open(os.path.join(HERE, "results", "analysis", "realism.json"), "w") as f:
         json.dump(out, f, indent=1)
 
     import matplotlib

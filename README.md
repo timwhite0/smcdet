@@ -46,7 +46,7 @@ The main scripts of `experiments/m71/`, in the order they are used:
 | `regions.py`, `regions_data.py` | Define the regions of the SDSS frame and build the datasets: real regions and synthetic images drawn from the fitted model. |
 | `pixfit.py`, `fit_prior.py`, `truth.py` | Fit the pixel model (PSF, background, noise) and the catalog prior, and convert Hubble magnitudes to the SDSS r band. |
 | `study.py` | The sampler configurations. `study.OFFICIAL` names the one used for the manuscript's results. |
-| `misspec_run.py` | Run the sampler on one or more datasets. |
+| `run_sampler.py` | Run the sampler on one or more datasets. |
 | `evaluate.py`, `padding_study.py`, `real_eval.py` | Score the runs (calibration, source counts, precision and recall) for synthetic images and for real regions. |
 | `paper_figures.py` | Draw the manuscript's figures. |
 

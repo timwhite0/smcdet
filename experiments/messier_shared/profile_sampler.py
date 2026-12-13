@@ -4,7 +4,7 @@
     profile_sampler.py NAME --gpu G [--config NAME] [--tag T]
                        [--no-profile] [--max-iters X] [--torch-profiler]
 
-Runs exactly what misspec_run.py runs (same seed, so the catalogs are the
+Runs exactly what run_sampler.py runs (same seed, so the catalogs are the
 same draws) with the sampler's profile mode on, and writes
 results/profile/NAME_<config><tag>.pt: wall time; per run of a color the
 timers (proposal, psf, loglik, accept, recompute, resample, reweight), setup

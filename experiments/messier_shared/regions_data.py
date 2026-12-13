@@ -40,7 +40,7 @@ def __getattr__(name):
     """OUT (the cluster's dataset folder) and REGIONS (its development
     windows), looked up when used (see cluster.py)."""
     if name == "OUT":
-        return cluster.data("misspec")
+        return cluster.data("datasets")
     if name == "REGIONS":
         return {k: tuple(v) for k, v in cluster.field().DEV.items()}
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -297,7 +297,7 @@ def build(
 
 
 def _save(d, name):
-    out = cluster.data("misspec")
+    out = cluster.data("datasets")
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, f"{name}.pt")
     torch.save(d, path + ".tmp")

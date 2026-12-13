@@ -14,7 +14,7 @@ Each candidate is scored by the log-likelihood of pixels it has not seen: in
 (row + col) and the other parity is scored, and vice versa. Differences
 between candidates get block-bootstrap intervals.
 
-Writes results/misspec/stepB.json, stepB_resid.pkl and
+Writes results/analysis/stepB.json, stepB_resid.pkl and
 data/pixel_model_candidates.pkl (reused with --reuse). The chosen model is
 refitted on all pixels by misspec_final.py.
 """
@@ -44,7 +44,7 @@ from messier_shared import pixfit as pf  # noqa: E402
 from messier_shared import truth  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec")
+OUT = os.path.join(HERE, "results", "analysis")
 FREE_V, SHIFT_V = 21.0, 19.0
 GROUP_EDGES = [21, 22, 23, 24, 25, 26, 40]
 FAR = 60

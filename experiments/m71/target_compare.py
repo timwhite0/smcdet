@@ -10,7 +10,7 @@ pre-specified criteria against the colour-law truth and the capped truth
 (standard errors over 32 x 32 blocks), the count ratio by magnitude, coverage
 by tile colour, and, as a labelled post-hoc sensitivity analysis, flux
 coverage against the truth with the target's local zero point
-(local_zero_point.py). Reads results/misspec/real/summary_<name>_<truth>.pt
+(local_zero_point.py). Reads results/analysis/real/summary_<name>_<truth>.pt
 written by real_eval.py and the runs themselves.
 """
 
@@ -31,10 +31,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from messier_shared import coverage_by_colour as cc  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
 import local_zero_point as lz  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REAL = os.path.join(HERE, "results", "misspec", "real")
+REAL = os.path.join(HERE, "results", "analysis", "real")
 RUNS = (
     (
         "first run: 25 x 100, 10 sweeps, random, image padding 4",

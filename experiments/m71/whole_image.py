@@ -10,8 +10,8 @@ pixel model, masks, fixed light and MH kernel), started from the prior and
 tempered to the posterior. Every iteration prints a progress line (iteration,
 inverse temperature, effective sample size, acceptance, sources per particle,
 elapsed seconds), so the speed can be followed while it runs. Writes
-results/misspec_runs/NAME_whole_<config>_s<seed>.pt in the format of
-misspec_run.py (scored by the same code; catalogs are all distinct).
+results/runs/NAME_whole_<config>_s<seed>.pt in the format of
+run_sampler.py (scored by the same code; catalogs are all distinct).
 """
 
 import argparse
@@ -40,7 +40,7 @@ from smcdet.prior import CellPrior  # noqa: E402
 from smcdet.tempered import PixelTerm, TemperedSMC  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec_runs")
+OUT = os.path.join(HERE, "results", "runs")
 
 
 class LoggedSMC(TemperedSMC):

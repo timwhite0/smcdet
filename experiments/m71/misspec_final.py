@@ -11,7 +11,7 @@ around it (the sampler's PSF patch sums to one); light farther out is "wing"
 light. The conversion from the catalog's V to this flux is re-measured here,
 since the convention differs from the pipeline PSF's used in step 1.
 
-Writes data/pixel_model.pkl, data/colour_law.json, results/misspec/final.json.
+Writes data/pixel_model.pkl, data/colour_law.json, results/analysis/final.json.
 """
 
 import json
@@ -37,7 +37,7 @@ from messier_shared import pixfit as pf  # noqa: E402
 from misspec_step1 import block_bootstrap, mad, robust_poly  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "results", "misspec")
+OUT = os.path.join(HERE, "results", "analysis")
 RADIUS = 16
 
 

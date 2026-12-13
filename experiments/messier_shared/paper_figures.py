@@ -14,7 +14,7 @@ draw: detection maps without titles and the appendix figures.
     paper_figures.py conversion PKL   appdx_conversion.png, from the stars of the
                                  colour-law fit (misspec_final.py's selection,
                                  saved by a rerun of that fit:
-                                 results/misspec/colour_law_stars.pkl)
+                                 results/analysis/colour_law_stars.pkl)
 
 Everything is written to results/figures/manuscript/ under the manuscript's
 file names; nothing is copied into the manuscript folder here.
@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
-from messier_shared import misspec_eval as me  # noqa: E402
+from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared import truth  # noqa: E402
 from messier_shared.common import load_params, make_pixel_model, render_catalog  # noqa: E402

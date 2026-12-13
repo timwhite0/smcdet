@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """Run the sampler on misspecification-study datasets (regions_data.py).
 
-    misspec_run.py NAME [NAME ...] --gpu G [--config NAME] [--seed 0]
+    run_sampler.py NAME [NAME ...] --gpu G [--config NAME] [--seed 0]
 
-writes results/misspec_runs/NAME_CONFIG_sSEED.pt for each dataset.
+writes results/runs/NAME_CONFIG_sSEED.pt for each dataset.
 """
 
 import argparse
@@ -21,7 +21,7 @@ from messier_shared import study  # noqa: E402
 from messier_shared.common import load_params  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
-OUT = os.path.join(HERE, "results", "misspec_runs")
+OUT = os.path.join(HERE, "results", "runs")
 
 
 def main():
