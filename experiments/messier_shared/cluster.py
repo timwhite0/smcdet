@@ -69,6 +69,15 @@ def field():
     return _field
 
 
+def target():
+    """The cluster's target rectangle (row0, row1, col0, col1). Raises if it
+    has not been chosen: nothing is fitted, built or sampled before then."""
+    t = getattr(field(), "TARGET", None)
+    if t is None:
+        raise RuntimeError(f"the target of {field().NAME} is not set in {os.path.join(root(), 'field.py')}")  # fmt: skip
+    return tuple(t)
+
+
 def data(*parts):
     return os.path.join(root(), "data", *parts)
 

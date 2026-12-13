@@ -37,7 +37,7 @@ BLOCK = 64
 def __getattr__(name):
     """TEST, DEV_DENSE, DEV_SPARSE: the cluster's rectangles (its field.py)."""
     if name == "TEST":
-        return tuple(cluster.field().TARGET)
+        return cluster.target()
     if name in ("DEV_DENSE", "DEV_SPARSE"):
         return tuple(cluster.field().DEV[name[4:].lower()])
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -59,7 +59,7 @@ def forbidden():
     """Boolean [R, C]: the target and its gap."""
     R, C = frame_shape()
     out = np.zeros((R, C), bool)
-    r0, r1, c0, c1 = cluster.field().TARGET
+    r0, r1, c0, c1 = cluster.target()
     out[r0 - GAP : r1 + GAP, c0 - GAP : c1 + GAP] = True
     return out
 

@@ -38,10 +38,10 @@ def _lookup(name):
     if name == "TARGET_IMAGE":
         return cluster.data("legacy", "full_image.pt")
     if name == "TARGET_ORIGIN":  # (row, col) of the target's corner in the frame
-        r0, r1, c0, c1 = cluster.field().TARGET
+        r0, r1, c0, c1 = cluster.target()
         return (r0, c0)
     if name == "TARGET_SHAPE":
-        r0, r1, c0, c1 = cluster.field().TARGET
+        r0, r1, c0, c1 = cluster.target()
         return (r1 - r0, c1 - c0)
     if name == "DETECTION_MAG":  # brighter stars are the objects of inference
         return cluster.field().DETECTION_MAG

@@ -43,7 +43,7 @@ def flux_guess_scale():
 def reference_point():
     """(row, col) about which the linear model of the position offsets is
     written: the target's centre."""
-    r0, r1, c0, c1 = cluster.field().TARGET
+    r0, r1, c0, c1 = cluster.target()
     return (r0 + r1) / 2, (c0 + c1) / 2
 
 
