@@ -1,34 +1,33 @@
 import torch
-from einops import rearrange, repeat
-from scipy.optimize import brentq
-from torch.distributions import Multinomial, Uniform
-
-from smcdet.distributions import TruncatedDiagonalMVN
+from einops import repeat
 
 
 class SMCsampler(object):
     def __init__(
         self,
         image,
-        tile_dim,
         Prior,
         ImageModel,
         MutationKernel,
         num_catalogs,
         ess_threshold_prop,
         resample_method,
-        flux_detection_threshold,
         max_smc_iters,
+        prune_flux_lower,
+        prune_h_lower=-torch.inf,
+        prune_h_upper=torch.inf,
+        prune_w_lower=-torch.inf,
+        prune_w_upper=torch.inf,
         print_every=5,
+        locs_cond=None,
+        fluxes_cond=None,
     ):
         self.image = image
-        self.image_dim = image.shape[0]
+        self.image_height = image.shape[-2]
+        self.image_width = image.shape[-1]
 
-        self.tile_dim = tile_dim
-        self.num_tiles_per_side = self.image_dim // self.tile_dim
-        self.tiled_image = image.unfold(0, self.tile_dim, self.tile_dim).unfold(
-            1, self.tile_dim, self.tile_dim
-        )
+        self.num_tiles_h = image.shape[0]
+        self.num_tiles_w = image.shape[1]
 
         self.Prior = Prior
         self.ImageModel = ImageModel
@@ -46,37 +45,47 @@ class SMCsampler(object):
             )
         self.resample_method = resample_method
 
-        self.flux_detection_threshold = flux_detection_threshold
+        self.pruned_flux_lower = prune_flux_lower
+
+        self.prune_h_lower = torch.as_tensor(prune_h_lower).float()
+        self.prune_h_upper = torch.as_tensor(prune_h_upper).float()
+        self.prune_w_lower = torch.as_tensor(prune_w_lower).float()
+        self.prune_w_upper = torch.as_tensor(prune_w_upper).float()
 
         self.max_smc_iters = max_smc_iters
 
         self.print_every = print_every
+
+        self.locs_cond = locs_cond
+        self.fluxes_cond = fluxes_cond
 
         self.has_run = False
 
     def initialize(self):
         # initialize catalogs
         cats = self.Prior.sample(
-            num_tiles_per_side=self.num_tiles_per_side,
-            stratify_by_count=True,
-            num_catalogs_per_count=self.num_catalogs,
+            num_tiles_h=self.num_tiles_h,
+            num_tiles_w=self.num_tiles_w,
+            num_catalogs=self.num_catalogs,
         )
         self.counts, self.locs, self.fluxes = cats
 
         # initialize temperature
-        self.temperature_prev = torch.zeros(
-            self.num_tiles_per_side, self.num_tiles_per_side
-        )
-        self.temperature = torch.zeros(self.num_tiles_per_side, self.num_tiles_per_side)
+        self.temperature_prev = torch.zeros(self.num_tiles_h, self.num_tiles_w)
+        self.temperature = torch.zeros(self.num_tiles_h, self.num_tiles_w)
 
         # cache loglikelihood for tempering step
         self.loglik = self.ImageModel.loglikelihood(
-            self.tiled_image, self.locs, self.fluxes
+            self.image,
+            self.locs,
+            self.fluxes,
+            self.locs_cond,
+            self.fluxes_cond,
         )
 
         # initialize weights and normalizing constant
         self.weights_log_unnorm = torch.zeros(
-            self.num_tiles_per_side, self.num_tiles_per_side, self.num_catalogs
+            self.num_tiles_h, self.num_tiles_w, self.num_catalogs
         )
         self.weights = self.weights_log_unnorm.softmax(-1)
         self.log_normalizing_constant = self.weights_log_unnorm.exp().mean(-1).log()
@@ -86,7 +95,9 @@ class SMCsampler(object):
 
     def log_target(self, data, counts, locs, fluxes, temperature):
         logprior = self.Prior.log_prob(counts, locs, fluxes)
-        loglik = self.ImageModel.loglikelihood(data, locs, fluxes)
+        loglik = self.ImageModel.loglikelihood(
+            data, locs, fluxes, self.locs_cond, self.fluxes_cond
+        )
 
         return logprior + temperature.unsqueeze(-1) * loglik
 
@@ -96,66 +107,101 @@ class SMCsampler(object):
 
         return (log_numerator - log_denominator).exp() - self.ess_threshold
 
+    def _batched_tempering_objective(self, loglik, delta):
+        """Evaluate ESS objective for all tiles at once.
+
+        Args:
+            loglik: [H, W, N] log-likelihood values
+            delta: [H, W] temperature increments
+
+        Returns:
+            [H, W] objective values
+        """
+        delta_expanded = delta.unsqueeze(-1)
+        log_numerator = 2 * (delta_expanded * loglik).logsumexp(-1)
+        log_denominator = (2 * delta_expanded * loglik).logsumexp(-1)
+        return (log_numerator - log_denominator).exp() - self.ess_threshold
+
+    def _vectorized_bisect(self, loglik, upper, mask, num_iters=50, tol=1e-6):
+        """Batched bisection over all tiles that need search.
+
+        Args:
+            loglik: [H, W, N] log-likelihood values
+            upper: [H, W] upper bounds for bisection
+            mask: [H, W] bool, which tiles need bisection
+            num_iters: maximum bisection iterations
+            tol: convergence tolerance
+
+        Returns:
+            [H, W] found delta values (only meaningful where mask is True)
+        """
+        lo = torch.zeros_like(upper)
+        hi = upper.clone()
+
+        for _ in range(num_iters):
+            mid = (lo + hi) / 2
+            obj = self._batched_tempering_objective(loglik, mid)
+            # Where objective < 0, root is in [lo, mid]; else in [mid, hi]
+            hi = torch.where(mask & (obj < 0), mid, hi)
+            lo = torch.where(mask & (obj >= 0), mid, lo)
+            if (hi - lo)[mask].max() < tol:
+                break
+
+        return (lo + hi) / 2
+
     def temper(self):
         self.loglik = self.ImageModel.loglikelihood(
-            self.tiled_image, self.locs, self.fluxes
+            self.image,
+            self.locs,
+            self.fluxes,
+            self.locs_cond,
+            self.fluxes_cond,
         )
-        loglik = self.loglik.cpu()
+        loglik = self.loglik
 
-        delta = torch.zeros(self.num_tiles_per_side, self.num_tiles_per_side)
+        upper = 1 - self.temperature
+        obj_at_upper = self._batched_tempering_objective(loglik, upper)
+        needs_search = obj_at_upper < 0
 
-        for h in range(self.num_tiles_per_side):
-            for w in range(self.num_tiles_per_side):
-
-                def func(delta):
-                    return self.tempering_objective(loglik[h, w], delta)
-
-                if func(1 - self.temperature[h, w].item()) < 0:
-                    delta[h, w] = brentq(
-                        func,
-                        0.0,
-                        1 - self.temperature[h, w].item(),
-                        xtol=1e-6,
-                        rtol=1e-6,
-                    )
-                else:
-                    delta[h, w] = 1 - self.temperature[h, w].item()
+        delta = upper.clone()
+        if needs_search.any():
+            searched = self._vectorized_bisect(loglik, upper, needs_search)
+            delta = torch.where(needs_search, searched, delta)
 
         self.temperature_prev = self.temperature
         self.temperature = self.temperature + delta
 
     def resample(self):
+        """Resample particles in every tile and reset weights to uniform.
+
+        This is called in every SMC iteration. Resampling only when the ESS
+        falls below a threshold would require carrying the previous weights
+        into the next weight update (and into the tempering objective); with
+        adaptive tempering the ESS after reweighting sits at the threshold
+        anyway, so we always resample instead.
+        """
         if self.resample_method == "multinomial":
             resampled_index_flat = self.weights.flatten(0, 1).multinomial(
                 self.num_catalogs, replacement=True
             )
             resampled_index = resampled_index_flat.unflatten(
-                0, (self.num_tiles_per_side, self.num_tiles_per_side)
+                0, (self.num_tiles_h, self.num_tiles_w)
             )
         elif self.resample_method == "systematic":
-            resampled_index = torch.zeros_like(self.weights, dtype=torch.int64)
             seq = repeat(
                 torch.arange(self.num_catalogs),
                 "n -> numH numW n",
-                numH=self.num_tiles_per_side,
-                numW=self.num_tiles_per_side,
+                numH=self.num_tiles_h,
+                numW=self.num_tiles_w,
             )
-            rand = torch.rand([self.num_tiles_per_side, self.num_tiles_per_side])
+            rand = torch.rand([self.num_tiles_h, self.num_tiles_w])
             u = (seq + rand.unsqueeze(-1)) / self.num_catalogs
             bins = self.weights.cumsum(-1)
-            for h in range(self.num_tiles_per_side):
-                for w in range(self.num_tiles_per_side):
-                    resampled_index[h, w] = torch.bucketize(u[h, w], bins[h, w])
+            resampled_index = torch.searchsorted(bins, u)
 
         resampled_index = resampled_index.clamp(min=0, max=self.num_catalogs - 1)
+
         self.counts = torch.gather(self.counts, -1, resampled_index)
-        self.fluxes = torch.gather(
-            self.fluxes,
-            2,
-            repeat(
-                resampled_index, "numH numW n -> numH numW n d", d=self.fluxes.shape[-1]
-            ),
-        )
         self.locs = torch.gather(
             self.locs,
             2,
@@ -166,17 +212,60 @@ class SMCsampler(object):
                 t=self.locs.shape[-1],
             ),
         )
+        if self.locs_cond is not None:
+            self.locs_cond = torch.gather(
+                self.locs_cond,
+                2,
+                repeat(
+                    resampled_index,
+                    "numH numW n -> numH numW n d t",
+                    d=self.locs_cond.shape[-2],
+                    t=self.locs_cond.shape[-1],
+                ),
+            )
+        self.fluxes = torch.gather(
+            self.fluxes,
+            2,
+            repeat(
+                resampled_index, "numH numW n -> numH numW n d", d=self.fluxes.shape[-1]
+            ),
+        )
+        if self.fluxes_cond is not None:
+            self.fluxes_cond = torch.gather(
+                self.fluxes_cond,
+                2,
+                repeat(
+                    resampled_index,
+                    "numH numW n -> numH numW n d",
+                    d=self.fluxes_cond.shape[-1],
+                ),
+            )
         self.weights = (1 / self.num_catalogs) * torch.ones_like(self.weights)
 
     def mutate(self):
-        self.locs, self.fluxes, self.mutation_acc_rates = self.MutationKernel.run(
-            self.tiled_image,
-            self.counts,
-            self.locs,
-            self.fluxes,
-            self.temperature,
-            self.log_target,
-        )
+        if hasattr(self.MutationKernel, "run_incremental"):
+            self.locs, self.fluxes, self.mutation_acc_rates = (
+                self.MutationKernel.run_incremental(
+                    self.image,
+                    self.counts,
+                    self.locs,
+                    self.fluxes,
+                    self.temperature,
+                    self.ImageModel,
+                    self.Prior,
+                    self.locs_cond,
+                    self.fluxes_cond,
+                )
+            )
+        else:
+            self.locs, self.fluxes, self.mutation_acc_rates = self.MutationKernel.run(
+                self.image,
+                self.counts,
+                self.locs,
+                self.fluxes,
+                self.temperature,
+                self.log_target,
+            )
 
     def update_weights(self):
         self.weights_log_unnorm = torch.nan_to_num(
@@ -196,13 +285,19 @@ class SMCsampler(object):
         )
 
     def prune(self, locs, fluxes):
+        lower = torch.stack([self.prune_h_lower, self.prune_w_lower], dim=-1)
+        upper = torch.stack([self.prune_h_upper, self.prune_w_upper], dim=-1)
+        # Expand bounds to broadcast against locs [numH, numW, n, d, 2]
+        # [numH, numW, 2] -> [numH, numW, 1, 1, 2]; [2] -> [1, 1, 1, 1, 2]
+        while lower.dim() < locs.dim():
+            lower = lower.unsqueeze(-2)
+        while upper.dim() < locs.dim():
+            upper = upper.unsqueeze(-2)
         mask = torch.all(
-            torch.logical_and(
-                locs > 0, locs < torch.tensor((self.tile_dim, self.tile_dim))
-            ),
+            torch.logical_and(locs > lower, locs < upper),
             dim=-1,
         )
-        mask *= fluxes > self.flux_detection_threshold
+        mask *= fluxes > self.pruned_flux_lower
 
         counts = mask.sum(-1)
 
@@ -302,21 +397,23 @@ class MHsampler(object):
     def __init__(
         self,
         image,
-        tile_dim,
         Prior,
         ImageModel,
-        locs_stdev,
-        fluxes_stdev,
-        flux_detection_threshold,
+        MutationKernel,
         num_samples_total,
         num_samples_burnin,
+        prune_flux_lower,
+        prune_h_lower=-torch.inf,
+        prune_h_upper=torch.inf,
+        prune_w_lower=-torch.inf,
+        prune_w_upper=torch.inf,
         keep_every_k: int = 1,
         print_every: int = 1000,
     ):
         self.image = image
         self.image_dim = image.shape[0]
 
-        self.tile_dim = tile_dim
+        self.tile_dim = int(ImageModel.h_upper - ImageModel.h_lower)
         self.num_tiles_per_side = self.image_dim // self.tile_dim
         self.tiled_image = image.unfold(0, self.tile_dim, self.tile_dim).unfold(
             1, self.tile_dim, self.tile_dim
@@ -324,14 +421,15 @@ class MHsampler(object):
 
         self.Prior = Prior
         self.ImageModel = ImageModel
+        self.MutationKernel = MutationKernel
+        self.MutationKernel.locs_min = Prior.loc_prior.low
+        self.MutationKernel.locs_max = Prior.loc_prior.high
 
-        self.locs_stdev = torch.tensor(locs_stdev)
-        self.locs_min = Prior.loc_prior.low
-        self.locs_max = Prior.loc_prior.high
-        self.fluxes_stdev = torch.tensor(fluxes_stdev)
-        self.fluxes_min = torch.tensor(Prior.flux_lower)
-        self.fluxes_max = torch.tensor(Prior.flux_upper)
-        self.flux_detection_threshold = flux_detection_threshold
+        self.pruned_flux_lower = prune_flux_lower
+        self.prune_h_lower = torch.as_tensor(prune_h_lower).float()
+        self.prune_h_upper = torch.as_tensor(prune_h_upper).float()
+        self.prune_w_lower = torch.as_tensor(prune_w_lower).float()
+        self.prune_w_upper = torch.as_tensor(prune_w_upper).float()
 
         self.num_samples_total = num_samples_total
         self.burn_thin_idx = torch.arange(
@@ -358,24 +456,13 @@ class MHsampler(object):
             Prior.max_objects,
         )
 
-        _, l, f = self.Prior.sample(
-            num_tiles_per_side=self.num_tiles_per_side,
-            stratify_by_count=True,
-            num_catalogs_per_count=1,
+        _, locs_new, fluxes_new = self.Prior.sample(
+            num_tiles_h=self.num_tiles_per_side,
+            num_tiles_w=self.num_tiles_per_side,
+            num_catalogs=1,
         )
-        self.locs[..., 0, :, :] = l[..., 0, :, :]
-        self.fluxes[..., 0, :] = f[..., 0, :]
-
-        self.component_multinom = Multinomial(
-            total_count=1,
-            probs=1
-            / self.fluxes.shape[-1]
-            * torch.ones_like(self.fluxes[..., 0, :].unsqueeze(2)),
-        )
-        self.AcceptRejectDist = Uniform(
-            torch.zeros(self.num_tiles_per_side, self.num_tiles_per_side),
-            torch.ones(self.num_tiles_per_side, self.num_tiles_per_side),
-        )
+        self.locs[..., 0, :, :] = locs_new[..., 0, :, :]
+        self.fluxes[..., 0, :] = fluxes_new[..., 0, :]
 
         self.accept = torch.zeros(
             self.num_tiles_per_side,
@@ -388,20 +475,24 @@ class MHsampler(object):
 
         self.has_run = False
 
-    def log_target(self, data, counts, locs, fluxes):
+    def log_target(self, data, counts, locs, fluxes, temperature=1.0):
         logprior = self.Prior.log_prob(counts, locs, fluxes)
         loglik = self.ImageModel.loglikelihood(data, locs, fluxes)
 
         return logprior + loglik
 
     def prune(self, locs, fluxes):
+        lower = torch.stack([self.prune_h_lower, self.prune_w_lower], dim=-1)
+        upper = torch.stack([self.prune_h_upper, self.prune_w_upper], dim=-1)
+        while lower.dim() < locs.dim():
+            lower = lower.unsqueeze(-2)
+        while upper.dim() < locs.dim():
+            upper = upper.unsqueeze(-2)
         mask = torch.all(
-            torch.logical_and(
-                locs > 0, locs < torch.tensor((self.tile_dim, self.tile_dim))
-            ),
+            torch.logical_and(locs > lower, locs < upper),
             dim=-1,
         )
-        mask *= fluxes > self.flux_detection_threshold
+        mask *= fluxes > self.pruned_flux_lower
 
         counts = mask.sum(-1)
 
@@ -431,99 +522,20 @@ class MHsampler(object):
                     )
                 )
 
-            component_mask = self.component_multinom.sample()
-
-            # propose locs and fluxes
-            locs_proposed = locs_prev * (1 - component_mask.unsqueeze(-1)) + (
-                TruncatedDiagonalMVN(
-                    locs_prev,
-                    self.locs_stdev,
-                    self.locs_min,
-                    self.locs_max,
-                ).sample()
-                * component_mask.unsqueeze(-1)
-            )
-            fluxes_proposed = fluxes_prev * (1 - component_mask) + (
-                TruncatedDiagonalMVN(
-                    fluxes_prev,
-                    self.fluxes_stdev,
-                    self.fluxes_min,
-                    self.fluxes_max,
-                ).sample()
-                * component_mask
-            )
-
-            # compute log numerator
-            log_num_target = self.log_target(
+            locs_new, fluxes_new, acc = self.MutationKernel.run(
                 self.tiled_image,
                 self.counts[..., n + 1].unsqueeze(2),
-                locs_proposed,
-                fluxes_proposed,
+                locs_prev,
+                fluxes_prev,
+                temperature=1.0,
+                log_target=self.log_target,
             )
-            log_num_qlocs = (
-                TruncatedDiagonalMVN(
-                    locs_proposed, self.locs_stdev, self.locs_min, self.locs_max
-                ).log_prob(locs_prev)
-                * component_mask.unsqueeze(-1)
-            ).sum([-2, -1])
-            log_num_qfluxes = (
-                TruncatedDiagonalMVN(
-                    fluxes_proposed,
-                    self.fluxes_stdev,
-                    self.fluxes_min,
-                    self.fluxes_max,
-                ).log_prob(fluxes_prev)
-                * component_mask
-            ).sum(-1)
-            log_numerator = log_num_target + log_num_qlocs + log_num_qfluxes
 
-            # compute log denominator
-            if n == 0:
-                log_denom_target = self.log_target(
-                    self.tiled_image,
-                    self.counts[..., n].unsqueeze(2),
-                    locs_prev,
-                    fluxes_prev,
-                )
-            log_denom_qlocs = (
-                TruncatedDiagonalMVN(
-                    locs_prev,
-                    self.locs_stdev,
-                    self.locs_min,
-                    self.locs_max,
-                ).log_prob(locs_proposed)
-                * component_mask.unsqueeze(-1)
-            ).sum([-2, -1])
-            log_denom_qfluxes = (
-                TruncatedDiagonalMVN(
-                    fluxes_prev,
-                    self.fluxes_stdev,
-                    self.fluxes_min,
-                    self.fluxes_max,
-                ).log_prob(fluxes_proposed)
-                * component_mask
-            ).sum(-1)
-            log_denominator = log_denom_target + log_denom_qlocs + log_denom_qfluxes
-
-            alpha = (log_numerator - log_denominator).exp().clamp(max=1).squeeze(-1)
-            prob = self.AcceptRejectDist.sample()
-            self.accept[..., n] = prob <= alpha
-
-            accept_l = rearrange(self.accept[..., n], "numH numW -> numH numW 1 1 1")
-            locs_new = locs_proposed * (accept_l) + locs_prev * (1 - accept_l)
+            self.accept[..., n] = acc.squeeze() > 0.5
             self.locs[..., n + 1, :, :] = locs_new.squeeze(2)
-            locs_prev = locs_new
-
-            accept_f = rearrange(self.accept[..., n], "numH numW -> numH numW 1 1")
-            fluxes_new = fluxes_proposed * (accept_f) + fluxes_prev * (1 - accept_f)
             self.fluxes[..., n + 1, :] = fluxes_new.squeeze(2)
+            locs_prev = locs_new
             fluxes_prev = fluxes_new
-
-            # cache denominator loglik for next iteration
-            accept_ldt = rearrange(self.accept[..., n], "numH numW -> numH numW 1")
-            log_denom_target = log_num_target * accept_ldt + log_denom_target * (
-                1 - accept_ldt
-            )
 
         # discard burn-in samples and thin the chain
         self.counts = self.counts[..., self.burn_thin_idx]

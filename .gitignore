@@ -22,7 +22,13 @@ manuscript/*.pdf
 manuscript/*.synctex.gz
 manuscript/*.brf
 manuscript/*.toc
+manuscript/*.fdb_latexmk
+manuscript/*.fls
 
-# Springer Nature template files
-manuscript/*.bst
-manuscript/*.cls
+# head-to-head experiment outputs
+experiments/headtohead/results/
+experiments/headtohead/logs/
+experiments/headtohead/results32/
+experiments/**/data32/
+experiments/m71region/results/
+experiments/m71region/logs/

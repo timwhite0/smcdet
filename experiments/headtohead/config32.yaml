@@ -1,0 +1,52 @@
+# Scaling study: 32x32 regions (a 4x4 grid of 8x8 tiles). Same model and SMC
+# settings as config.yaml; select with H2H_CONFIG=config32.yaml.
+
+paths:
+  params: ../m71/data/params.pkl
+  full_image: ../m71/data/full_image.pt
+  data: data32
+  results: results32
+
+layout:
+  region_dim: 32
+  tile_dim: 8
+  pad: 4
+  slots_per_core: 8          # density 1/8 per px^2, as at 16x16
+
+prior:
+  flux_lower: 0.0005694500600031391
+
+smc:
+  num_particles: 10000
+  locs_stdev: 0.1
+  fluxes_stdev: 0.3
+  flux_proposal: log
+  prior_proposal_prob: 0.25
+  num_sweeps: 10
+  ess_threshold_prop: 0.5
+  max_iters: 400             # more slots per run; avoid stopping before tau = 1
+
+checkerboard:
+  # from step 1 of the scaling plan (mixtest.py, 16x16 regions 3/5/8): with
+  # K = 1000, M = 100, 30 MH sweeps per SMC iteration removed most of the
+  # per-group flux bias (max ratio to R 1.20 vs 3.09 with 10 sweeps)
+  num_groups: 1000
+  particles_per_group: 100
+  variants:
+    Cw2: {w: 2, r: 4, w_processed: null, num_sweeps: 30}
+    # 16x16 tiles (a 2x2 grid): slots_per_core 32 keeps density 1/8 per px^2
+    Cw2t16: {w: 2, r: 4, w_processed: null, num_sweeps: 30, tile_dim: 16, slots_per_core: 32}
+
+regions:
+  num_real: 10
+  margin: 4
+  max_pixel: 20000
+  # exclude regions with a Hubble star brighter than the flux prior's upper
+  # bound (1804.68 nmgy, r = 14.36) within this many pixels
+  bright_star_margin: 8
+
+synthetic:
+  num_images: 100
+  seed: 2032
+
+seeds: [0, 1, 2, 3]
