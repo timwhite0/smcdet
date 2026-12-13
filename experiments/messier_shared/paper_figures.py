@@ -12,7 +12,7 @@ draw: detection maps without titles and the appendix figures.
                                  simulated from the fitted model and prior)
     paper_figures.py fluxprior   appdx_fluxprior.png
     paper_figures.py conversion PKL   appdx_conversion.png, from the stars of the
-                                 colour-law fit (misspec_final.py's selection,
+                                 colour-law fit (fit_pixel_model.py's selection,
                                  saved by a rerun of that fit:
                                  results/analysis/colour_law_stars.pkl)
 

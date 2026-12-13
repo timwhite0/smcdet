@@ -2,8 +2,8 @@
 
 The catalog's ground-system magnitude is Johnson V; the image is SDSS r. The
 conversion r = V + a + b (V - I) is measured on the image itself, outside the
-target (misspec_step1.py, then misspec_final.py -> data/colour_law.json). It is empirical: the
-intercept also absorbs the frame's zero point and the PSF's normalisation,
+target (fit_first_pass.py, then fit_pixel_model.py -> data/colour_law.json).
+It is empirical: the intercept also absorbs the frame's zero point and the PSF's normalisation,
 so it is the right conversion for this image and model, not a physical one.
 
 Two versions bracket what is not known about faint red stars, where the law
@@ -30,14 +30,14 @@ VERSIONS = ("law", "capped")
 
 
 def law():
-    """The conversion under the chosen pixel model (misspec_final.py), or,
-    before that exists, the one measured with the pipeline PSF in step 1."""
+    """The conversion under the fitted pixel model (fit_pixel_model.py), or,
+    before that exists, the one measured with the pipeline PSF in the first pass."""
     for name in ("colour_law.json", "colour_law_step1.json"):
         path = cluster.data(name)
         if os.path.exists(path):
             with open(path) as f:
                 return json.load(f)
-    raise FileNotFoundError("run misspec_step1.py first")
+    raise FileNotFoundError("run fit_first_pass.py first")
 
 
 def r_mag(V, VI, version="law", L=None):
@@ -60,7 +60,7 @@ def catalog(version="law", L=None, corrections=True):
     """dict: locs [n, 2] (frame), V, VI, r, flux (nanomaggies, SDSS r), sd
     (mag), for the catalog stars with a measured V and I.
 
-    With corrections, the catalog errors found by misspec_step1.py outside the
+    With corrections, the catalog errors found by fit_first_pass.py outside the
     target are applied: bright entries with no light at their position are
     dropped, and bright sources the catalog lacks are added (with V and V - I
     set to nan, r as measured)."""

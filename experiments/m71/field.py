@@ -26,3 +26,21 @@ DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
 # image padding 4, latent padding 8, 40 slots per tile, 50 histories x 50
 # particles, 10 sweeps, one history per group
 OFFICIAL = "S40H_t16_i4_l8_k50m50"
+
+# model fitting (messier_shared/fit_first_pass.py, fit_pixel_model.py)
+# first guess of a star's SDSS flux over 10^((22.5 - V) / 2.5): the scale
+# fitted in 2024 over SDSS's calibration (the default is 1)
+FLUX_GUESS_SCALE = 241.008056640625 / 204.54912
+# where the pipeline's PSF is taken as the empirical PSF's starting value
+# (the default is the target's centre)
+PSF_START = (1000, 1800)
+
+# How the stored fits were made (2026-12-09), with the scripts of
+# messier_shared run from this folder:
+#   fit_first_pass.py
+#   fit_pixel_model.py --guess-law LAW
+#   fit_prior.py
+# where LAW was the conversion of an earlier fit of the pixel model (kept as
+# the "colour_law" entry of data/pixel_model_world.pkl), not the first
+# pass's, which is the default. Rerun this way, the three scripts reproduce
+# the stored files (checked 2026-12-13).

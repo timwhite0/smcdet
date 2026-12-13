@@ -1,31 +1,29 @@
 #!/usr/bin/env python
-"""Step 1.1: fit the catalog prior on Hubble stars outside the target region.
+"""The sampler's parameters for a cluster: the fitted pixel model and the
+catalog prior in SDSS r.
 
-The prior's count and flux parameters were previously fit on alternate 8x8
-tiles of the target region itself (experiments/deprecated/m71_checkerboard_v1/m71.ipynb, cells 29-51).
-Since we now catalog the whole target, they are refit on a disjoint region:
+    fit_prior.py        (from the cluster's folder, after fit_pixel_model.py)
+
+Pixel model: data/pixel_model.pkl (fit_pixel_model.py): tabulated PSF, counts
+per nanomaggy from the frame's calibration, instrument noise plus the
+proportional term. The background level is set per region (pipeline sky +
+the fitted offset), so the value stored here is only a default.
+
+Prior (spike-and-slab per slot; see smcdet/prior.py): the source density per
+square pixel and a two-segment power law for the fluxes, fitted by maximum
+likelihood on the corrected catalog converted to r (truth.py, "law"
+conversion) over
 
     fit region = Hubble footprint (convex hull of all Hubble stars, eroded by
                  FOOTPRINT_MARGIN px), clipped to the SDSS frame,
                minus the target dilated by the latent pad,
                minus squares of half-width SAT_HALF_WIDTH around saturated
-                 stars (r < 14).
+                 stars.
 
-Model (spike-and-slab per slot; see smcdet/prior.py): stars with
-14 <= r < 24 have density mu per px^2 and fluxes ~ TruncatedPareto(alpha,
-lower, upper) with lower = flux at r = 24 (detection threshold) and upper =
-flux at r = 14 (SDSS saturation), both fixed. Estimated: mu (stars per
-unmasked px^2) and alpha (maximum likelihood, standard error from the
-observed information).
+Flux limits: the cluster's DETECTION_MAG to r = UPPER_MAG, above the brightest
+unsaturated star.
 
-Also reported: the distribution of counts per T x T tile (T = 8, 16) inside
-the fit region, used to choose the number of slots per tile.
-
-PSF, gain, noise and background are kept from experiments/m71/data/legacy/params.pkl:
-they were fit on images (a 120x160 region below the target, and the SDSS
-background), not on the target's Hubble catalog.
-
-Writes data/params.pkl and data/fit_prior.json.
+Writes data/params_r.pkl and results/analysis/params_r.json.
 """
 
 import json
@@ -40,18 +38,14 @@ from scipy.spatial import ConvexHull
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from messier_shared.common import (  # noqa: E402
-    DATA,
-    DETECTION_MAG,
-    LATENT_PAD,
-    SATURATION_MAG,
-    frame_shape,
-    hubble_catalog,
-    load_old_params,
-    mag_to_nmgy,
-    target_rect,
-)
+from messier_shared import cluster  # noqa: E402
+from messier_shared import common  # noqa: E402
+from messier_shared import regions_data as rd  # noqa: E402
+from messier_shared import sdss  # noqa: E402
+from messier_shared import truth  # noqa: E402
+from messier_shared.common import LATENT_PAD, SATURATION_MAG, target_rect  # noqa: E402
 
+UPPER_MAG = 13.5
 FOOTPRINT_MARGIN = 5  # px; the catalog may be incomplete near its edges
 SAT_HALF_WIDTH = 16  # px; generous, the fit only needs clean star counts
 TILE_SIZES = (8, 16)
@@ -151,140 +145,44 @@ def tile_counts(locs, mask, T):
 
 
 def main():
-    from scipy.stats import binom
-
-    locs, mags, fluxes = hubble_catalog()
-    shape = frame_shape()
-    mask = fit_region_mask(locs, mags, shape)
+    model = rd.pixel_model()
+    locs_h, mags_h, _ = common.hubble_catalog()
+    shape = common.frame_shape()
+    mask = fit_region_mask(locs_h, mags_h, shape)
     area = int(mask.sum())
-
-    lower = float(mag_to_nmgy(DETECTION_MAG))
-    upper = float(mag_to_nmgy(SATURATION_MAG))
-    a, b = np.floor(locs).astype(int).T
-    ok = (a >= 0) & (a < shape[0]) & (b >= 0) & (b < shape[1])
-    in_region = np.zeros(len(locs), bool)
-    in_region[ok] = mask[a[ok], b[ok]]
-    sel = in_region & (mags < DETECTION_MAG) & (mags >= SATURATION_MAG)
-    n = int(sel.sum())
-    mu = n / area
-    alpha, alpha_se = pareto_mle(fluxes[sel], lower, upper)
-
-    old = load_old_params()
-    print(
-        f"fit region: {area} px^2, {n} stars with {SATURATION_MAG} <= r < {DETECTION_MAG}"
-    )
-    print(
-        f"density mu = {mu:.5f} +/- {np.sqrt(n) / area:.5f} per px^2 (old {old['counts_rate']:.5f})"
-    )
-    print(f"flux alpha = {alpha:.4f} +/- {alpha_se:.4f} (old {old['flux_alpha']:.4f})")
-    print(
-        f"flux bounds = [{lower:.5f}, {upper:.2f}] nmgy (old [{old['flux_detection_threshold']:.5f}, {old['flux_upper']:.2f}])"
-    )
-
-    a1, a2, brk, ll_broken = broken_pareto_mle(fluxes[sel], lower, upper)
-    lf = np.log(fluxes[sel])
-    ll_single = float(
-        (np.log(alpha) - np.log(lower**-alpha - upper**-alpha) - (alpha + 1) * lf).sum()
-    )
-    print(
-        f"two-segment power law: alpha {a1:.4f} below {brk:.1f} nmgy, {a2:.4f} above; "
-        f"log-likelihood {ll_broken:.1f} vs {ll_single:.1f} for the single power law"
-    )
-    print("P(flux > x): observed | single | two-segment")
-    from smcdet.distributions import TruncatedBrokenPareto, TruncatedPareto
-    import torch
-
-    single = TruncatedPareto(alpha, lower, upper)
-    broken = TruncatedBrokenPareto(a1, lower, upper, a2, brk)
-    xs = torch.linspace(np.log(lower), np.log(upper), 200001, dtype=torch.float64).exp()
-    cdf_s = torch.cumulative_trapezoid(single.log_prob(xs).exp(), xs)
-    tail = {}
-    for x in (1.0, 10.0, 100.0, 500.0, 1000.0):
-        obs = float((fluxes[sel] > x).mean())
-        s_ = 1 - float(cdf_s[torch.searchsorted(xs[1:], x)])
-        b_ = 1 - float(broken.cdf(torch.tensor(x)))
-        tail[x] = dict(observed=obs, single=s_, broken=b_)
-        print(f"  {x:7.1f}: {obs:.3f} | {s_:.3f} | {b_:.3f}")
-    print(
-        f"mean flux: observed {fluxes[sel].mean():.1f}, single "
-        f"{float(torch.trapezoid(xs * single.log_prob(xs).exp(), xs)):.1f}, two-segment "
-        f"{float(torch.trapezoid(xs * broken.log_prob(xs).exp(), xs)):.1f} nmgy"
-    )
-
-    report = dict(
-        broken=dict(
-            flux_alpha=a1,
-            flux_alpha2=a2,
-            flux_break=brk,
-            loglik=ll_broken,
-            loglik_single=ll_single,
-            tail=tail,
-        ),
-        fit_region_area=area,
-        num_stars=n,
-        mu=mu,
-        mu_se=np.sqrt(n) / area,
-        flux_alpha=alpha,
-        flux_alpha_se=alpha_se,
-        flux_lower=lower,
-        flux_upper=upper,
-        footprint_margin=FOOTPRINT_MARGIN,
-        saturation_half_width=SAT_HALF_WIDTH,
-        tile_counts={},
-    )
-    stars = locs[sel]
-    print(
-        "\n| tile | tiles | mean | var/mean | 99.9th pct | max | slots S needed, P(Binomial > S) < 1e-4 at any S >= |"
-    )
-    print("|---|---|---|---|---|---|---|")
-    for T in TILE_SIZES:
-        c = tile_counts(stars, mask, T)
-        m = mu * T * T
-        # smallest S >= max count such that the binomial's tail beyond S is tiny
-        # is S itself (a cap); report the observed tail instead
-        report["tile_counts"][T] = dict(
-            num_tiles=len(c),
-            mean=float(c.mean()),
-            var_over_mean=float(c.var() / c.mean()),
-            q999=float(np.percentile(c, 99.9)),
-            max=int(c.max()),
-            histogram=np.bincount(c).tolist(),
-        )
-        print(
-            f"| {T}x{T} | {len(c)} | {c.mean():.2f} | {c.var() / c.mean():.2f} | "
-            f"{np.percentile(c, 99.9):.0f} | {c.max()} | prior mean {m:.2f} |"
-        )
-        for S in sorted(
-            {int(c.max()), int(c.max()) + 2, 2 * int(np.ceil(m)) + 4, T * T // 8}
-        ):
-            if S < m:
-                continue
-            q = m / S
-            print(
-                f"    S={S:3d}: q={q:.3f}, prior var/mean={1 - q:.2f}, "
-                f"P(count > max observed)={binom.sf(c.max(), S, q):.1e}, "
-                f"expected tiles with count > S under a Poisson: "
-                f"{len(c) * (1 - __import__('scipy.stats').stats.poisson.cdf(S, m)):.3f}"
-            )
-
-    params = dict(old)
-    params.update(
-        flux_alpha=alpha,
-        flux_lower=lower,
-        flux_upper=upper,
-        flux_detection_threshold=lower,
-        counts_rate=mu,
-    )
-    os.makedirs(DATA, exist_ok=True)
-    with open(os.path.join(DATA, "params.pkl"), "wb") as f:
+    lower, upper = float(common.mag_to_nmgy(common.DETECTION_MAG)), float(common.mag_to_nmgy(UPPER_MAG))  # fmt: skip
+    rep = dict(fit_region_area=area, flux_lower=lower, flux_upper=upper)
+    out = {}
+    for v in truth.VERSIONS:
+        c = truth.catalog(v)
+        a, b = np.floor(c["locs"]).astype(int).T
+        ok = (a >= 0) & (a < shape[0]) & (b >= 0) & (b < shape[1])
+        inreg = np.zeros(len(a), bool)
+        inreg[ok] = mask[a[ok], b[ok]]
+        f = c["flux"][inreg & (c["flux"] >= lower)]
+        n_over = int((f > upper).sum())
+        f = f[f <= upper]
+        a1, a2, brk, ll = broken_pareto_mle(f, lower, upper)
+        out[v] = dict(n=int(len(f)), over_upper=n_over, mu=len(f) / area, flux_alpha=float(a1), flux_alpha2=float(a2), flux_break=float(brk))  # fmt: skip
+        print(f"{v}: {len(f)} stars with {lower:.4f} <= flux <= {upper:.0f} in {area} px^2 ({n_over} brighter): density {len(f) / area:.5f} per px^2; power law {a1:.4f} below {brk:.2f} nmgy (r = {22.5 - 2.5 * np.log10(brk):.2f}), {a2:.4f} above")  # fmt: skip
+    rep["prior"] = out
+    p = out["law"]
+    F = sdss.load_frame()
+    params = dict(
+        flux_alpha=p["flux_alpha"], flux_alpha2=p["flux_alpha2"], flux_break=p["flux_break"],
+        flux_lower=lower, flux_upper=upper, flux_detection_threshold=lower, counts_rate=p["mu"],
+        background=float(np.median(F["sky"]) + model["background_offset"]),
+        adu_per_nmgy=model["counts_per_nmgy"], psf_table=np.asarray(model["psf_table"], dtype=np.float32),
+        psf_radius=model["psf_radius"], gain=float(model["gain"]), dark_variance=float(model["dark_variance"]),
+        noise_c=float(model["noise_c"]),
+    )  # fmt: skip
+    os.makedirs(cluster.data(), exist_ok=True)
+    with open(cluster.data("params_r.pkl"), "wb") as f:
         pickle.dump(params, f)
-    # the same parameters with the two-segment flux law (an alternative
-    # prior; params.pkl keeps the single power law)
-    with open(os.path.join(DATA, "params_broken.pkl"), "wb") as f:
-        pickle.dump(dict(params, flux_alpha=a1, flux_alpha2=a2, flux_break=brk), f)
-    with open(os.path.join(DATA, "fit_prior.json"), "w") as f:
-        json.dump(report, f, indent=2)
-    print(f"\nwrote {DATA}/params.pkl and fit_prior.json")
+    os.makedirs(cluster.results("analysis"), exist_ok=True)
+    with open(cluster.results("analysis", "params_r.json"), "w") as f:
+        json.dump(rep, f, indent=1)
+    print("wrote data/params_r.pkl")
 
 
 if __name__ == "__main__":

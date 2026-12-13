@@ -25,7 +25,7 @@ MIN_SAT_COVER = 0.003  # the same for saturated stars (cores are masked)
 SAT_DEFAULT = (
     1.0  # wing flux / catalog flux of saturated stars whose flux is not fitted: the
 )
-# wings are the same PSF, so the catalog flux (misspec_final.py checks this)
+# wings are the same PSF, so the catalog flux (fit_pixel_model.py checks this)
 
 
 # ------------------------------------------------------------------ PSF pieces

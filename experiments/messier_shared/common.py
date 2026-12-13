@@ -85,7 +85,8 @@ def load_old_params():
 
 def load_params(name="params_broken"):
     """Model parameters: "params_broken" (two-segment power-law flux prior,
-    the default) or "params" (single power law), both from fit_prior.py."""
+    the default) or "params" (single power law), both from M71's first prior
+    fit; "params_r" is the fitted model of fit_prior.py."""
     with open(cluster.data(f"{name}.pkl"), "rb") as f:
         return pickle.load(f)
 

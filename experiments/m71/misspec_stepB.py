@@ -16,14 +16,13 @@ between candidates get block-bootstrap intervals.
 
 Writes results/analysis/stepB.json, stepB_resid.pkl and
 data/pixel_model_candidates.pkl (reused with --reuse). The chosen model is
-refitted on all pixels by misspec_final.py.
+refitted on all pixels by messier_shared/fit_pixel_model.py.
 """
 
 import json
 import os
 import pickle
 import sys
-import time
 
 import numpy as np
 import torch
@@ -38,81 +37,15 @@ cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 from messier_shared import common  # noqa: E402
-import misspec_common as mc  # noqa: E402
+from messier_shared import fit_common as mc  # noqa: E402
+from messier_shared.fit_common import heldout, log, mad, setup  # noqa: E402
 from messier_shared import photometry as ph  # noqa: E402
 from messier_shared import pixfit as pf  # noqa: E402
-from messier_shared import truth  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results", "analysis")
-FREE_V, SHIFT_V = 21.0, 19.0
-GROUP_EDGES = [21, 22, 23, 24, 25, 26, 40]
+FREE_V, SHIFT_V = mc.FREE_V, mc.SHIFT_V
 FAR = 60
-T0 = time.time()
-
-
-def log(*a):
-    print(f"[{time.time() - T0:6.0f}s]", *a, flush=True)
-
-
-def mad(x):
-    return 1.4826 * np.median(np.abs(x - np.median(x)))
-
-
-def setup():
-    S = mc.load()
-    L = truth.law()
-    cat = S["cat"]
-    n = len(cat["V"])
-    V, VI = cat["V"], cat["VI"]
-    valid = (V < 99) & (cat["I"] < 99)
-    fr = np.where(valid, 10 ** ((22.5 - truth.r_mag(np.minimum(V, 40), VI, "law", L)) / 2.5), 0.0)  # fmt: skip
-    T = mc.star_table(S, fr)
-    # the measured mean offset of SDSS positions from the catalog's (step 1)
-    with open(os.path.join(OUT, "step1.json")) as f:
-        A = json.load(f)["astrometry"]
-    dr, dc = (T["locs"][:, 0] - 1060) / 100, (T["locs"][:, 1] - 1808) / 100
-    T["locs"] = T["locs"] + np.stack([A[k]["offset"] + A[k]["per_100_rows"] * dr + A[k]["per_100_cols"] * dc for k in ("row", "col")], -1)  # fmt: skip
-    N = len(T["V"])
-    tied = np.full(N, -1)
-    k = 0
-    for a, b in zip(GROUP_EDGES[:-1], GROUP_EDGES[1:]):
-        s = valid & (V >= a) & (V < b) & ~T["saturated"][:n]
-        med = np.median(VI[s])
-        for side in (0, 1):
-            tied[:n][s & ((VI < med) if side == 0 else (VI >= med))] = k
-            k += 1
-    Vn = np.nan_to_num(T["V"], nan=99)
-    free = (Vn < FREE_V) & ~T["saturated"]
-    shift = (Vn < SHIFT_V) & ~T["saturated"]
-    return S, T, tied, free, shift
-
-
-def heldout(S, T, tied, free, shift, core, w, sat_core, blocks, fit_sat=True):
-    """Residuals of pixels that had no weight in the flux fit: both parities
-    of the block set in turn. Returns dict of per-pixel arrays."""
-    R, C = S["pix"].shape
-    rr, cc = np.mgrid[0:R, 0:C]
-    par = (rr + cc) % 2 == 1
-    out = dict(d=[], rate=[], star=[], row=[], col=[])
-    for hold in (par, ~par):
-        kw = dict(sat_core=sat_core, hold=hold, fit_sat=fit_sat)
-        # positions: first-order shifts of the bright stars, applied as moves
-        o = pf.fit_fluxes(
-            S, T, core, w, S["pix"] & blocks, free, tied, shift=shift, **kw
-        )
-        sh = o["shift"]
-        ok = np.isfinite(sh).all(1) & (np.abs(sh) < 0.3).all(1)
-        locs = T["locs"].copy()
-        locs[ok] += sh[ok]
-        o = pf.fit_fluxes(S, T, core, w, S["pix"] & blocks, free, tied, locs=locs, flux0=o["flux"], **kw)  # fmt: skip
-        h = o["held"]
-        out["d"].append((o["y"] - o["rate"])[h])
-        out["rate"].append(o["rate"][h])
-        out["star"].append(o["star"][h])
-        out["row"].append(o["pix"][0][h])
-        out["col"].append(o["pix"][1][h])
-    return {k: np.concatenate(v) for k, v in out.items()}
 
 
 def main():

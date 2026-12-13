@@ -6,7 +6,7 @@ light, PSF radius), the truth in SDSS r nanomaggies, and the factor that
 turns the sampler's flux unit into r nanomaggies.
 
 Simulated "worlds" (step C) switch ingredients between the deployed model's
-assumption and the best description of the image (misspec_final.py):
+assumption and the best description of the image (fit_pixel_model.py):
 
   noise    variance 1.94 x rate          | rate / gain + dark + (c x star light)^2
   core     deployed analytic PSF         | empirical PSF on the 33 x 33 patch
@@ -378,7 +378,7 @@ def saturated_table(model, version="law"):
     """The saturated stars and the flux their wings carry (nanomaggies):
     catalog stars brighter than V = 15 within 3 pixels of a region of the
     pipeline's SATUR mask, at the measured ratio of wing flux to catalog flux
-    (misspec_final.py). As in the deployed preparation, the fluxes of these
+    (fit_pixel_model.py). As in the deployed preparation, the fluxes of these
     stars are taken as known; they are not objects of inference. Flagged
     regions without a catalog star carry no measurable wing light and are
     only masked. Returns (locs [m, 2] frame, flux [m])."""

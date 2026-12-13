@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Misspecification study, step 1: is the Hubble-derived "truth" right?
+"""First pass of the model fit for a cluster: is the Hubble-derived "truth"
+right? (Step 1 of the M71 misspecification study, whose file names its
+outputs keep.)
+
+    fit_first_pass.py        (from the cluster's folder)
 
 Uses only pixels outside the target and its gap (regions.py). Forced
 photometry with the SDSS pipeline's PSF at the catalog positions gives each
@@ -15,7 +19,10 @@ star's flux in the frame's own calibration, to compare with the catalog.
   d. Catalog completeness: bright light with no catalog star, and bright
      catalog stars with no light.
 
-Writes results/analysis/step1.json, step1.pkl and figures/misspec_step1.png.
+Writes data/colour_law_step1.json (the conversion under the pipeline's PSF),
+data/phantoms.json and data/uncatalogued.json (catalog corrections),
+results/analysis/step1.json (with the position offsets), step1.pkl and
+results/figures/misspec_step1.png. fit_pixel_model.py runs next.
 """
 
 import json
@@ -26,57 +33,25 @@ import sys
 import numpy as np
 from scipy import ndimage, spatial
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-
-from messier_shared import cluster  # noqa: E402
-
-cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import misspec_common as mc  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import fit_common as mc  # noqa: E402
+from messier_shared.fit_common import block_bootstrap, block_of, mad, robust_poly  # noqa: E402
 from messier_shared import photometry as ph  # noqa: E402
 from messier_shared import regions as rg  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 OUT = os.path.join(HERE, "results", "analysis")
 MAG_EDGES = [14, 17, 19, 20, 21, 22, 23, 24]
 GROUP_EDGES = [19, 20, 21, 22, 23, 24, 25, 26, 40]
 
 
-def mad(x):
-    return 1.4826 * np.median(np.abs(x - np.median(x)))
-
-
-def robust_poly(x, y, deg, iters=20):
-    """Polynomial fit with iterated 3-sigma (robust sd) clipping."""
-    keep = np.ones(len(x), bool)
-    for _ in range(iters):
-        c = np.polyfit(x[keep], y[keep], deg)
-        r = y - np.polyval(c, x)
-        keep = np.abs(r) < 3 * mad(r[keep])
-    return c, mad(r[keep]), keep
-
-
-def block_of(S, locs):
-    i = np.floor(locs[:, 0]).clip(0, S["block"].shape[0] - 1).astype(int)
-    j = np.floor(locs[:, 1]).clip(0, S["block"].shape[1] - 1).astype(int)
-    return S["block"][i, j], S["fit_block"][i, j]
-
-
-def block_bootstrap(blk, stat, reps=500, seed=0):
-    rng = np.random.default_rng(seed)
-    ub = np.unique(blk)
-    groups = {b: np.nonzero(blk == b)[0] for b in ub}
-    out = []
-    for _ in range(reps):
-        idx = np.concatenate([groups[b] for b in rng.choice(ub, len(ub))])
-        out.append(stat(idx))
-    return np.array(out)
-
-
 def main():
     os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.join(HERE, "data"), exist_ok=True)
+    os.makedirs(os.path.join(HERE, "results", "figures"), exist_ok=True)
     S = mc.load(uncatalogued=False)  # this script finds them
     cat = S["cat"]
     n = len(cat["V"])
@@ -91,7 +66,7 @@ def main():
 
     # ---- pass 1: every star with V < 23 free, shifts for bright stars
     fV = np.where(valid, 10 ** ((22.5 - np.minimum(V, 40)) / 2.5), 0.0)
-    T = mc.star_table(S, fV * mc.OLD_SCALE)
+    T = mc.star_table(S, fV * mc.flux_guess_scale())
     psf = ph.KLPsfRenderer()
     free = np.nan_to_num(T["V"], nan=0) < 23
     shift_sel = (T["V"] >= 14.5) & (T["V"] < 19) & ~T["saturated"]
@@ -132,7 +107,7 @@ def main():
         intercept=float(c_all[1]), intercept_se=float(bs[:, 1].std()),
         at_1=float(np.polyval(c_all, 1.0)), at_1_se=float(np.polyval(bs.T, 1.0).std()),
         at_2=float(np.polyval(c_all, 2.0)), at_2_se=float(np.polyval(bs.T, 2.0).std()),
-        scatter=float(s_all), by_degree=law, old_constant=float(-2.5 * np.log10(mc.OLD_SCALE)),
+        scatter=float(s_all), by_degree=law, old_constant=float(-2.5 * np.log10(mc.flux_guess_scale())),
     )  # fmt: skip
     L = report["colour_law"]
     print(f"r_SDSS - V = {L['intercept']:.4f} ({L['intercept_se']:.4f}) + {L['slope']:.4f} ({L['slope_se']:.4f}) (V - I); n = {L['n']}, V-I {L['colour_range'][0]:.2f}..{L['colour_range'][1]:.2f}; at V-I = 1: {L['at_1']:+.4f} ({L['at_1_se']:.4f}); at 2: {L['at_2']:+.4f} ({L['at_2_se']:.4f}); the old flux scale assumed {L['old_constant']:+.3f} for every star")  # fmt: skip
@@ -181,8 +156,11 @@ def main():
     sh = o["shift"][:n]
     ok = np.isfinite(sh).all(1) & (cover > 0.9) & (contam < 0.3) & (nearest > 1.5) & (V < 18.2)  # fmt: skip
     s = np.nonzero(ok)[0]
-    X = np.column_stack([np.ones(len(s)), (locs[s, 0] - 1060) / 100, (locs[s, 1] - 1808) / 100])  # fmt: skip
-    astro = dict(n=int(len(s)), reference="row 1060, col 1808 (the target's centre)")
+    rr, rc = mc.reference_point()
+    X = np.column_stack([np.ones(len(s)), (locs[s, 0] - rr) / 100, (locs[s, 1] - rc) / 100])  # fmt: skip
+    astro = dict(
+        n=int(len(s)), reference=f"row {rr:g}, col {rc:g} (the target's centre)"
+    )
     for ax, name in ((0, "row"), (1, "col")):
         yv = sh[s, ax]
         keep = np.abs(yv - np.median(yv)) < 3 * mad(yv)
@@ -198,7 +176,7 @@ def main():
     on = valid & (j >= 0) & (j < S["pix"].shape[1]) & (i >= 0) & (i < S["pix"].shape[0])
     outside = on.copy()
     outside[on] &= ~rg.forbidden()[i[on], j[on]]
-    off = 2.5 * np.log10(mc.OLD_SCALE)  # the sampler's magnitudes are r + this
+    off = 2.5 * np.log10(mc.flux_guess_scale())  # the sampler's magnitudes are r + this
     a = np.histogram(V[outside], MAG_EDGES)[0]
     bins = dict(edges=MAG_EDGES, V=a.tolist())
     for key, vi in (("law", VI), ("law_capped", np.minimum(VI, 1.7))):

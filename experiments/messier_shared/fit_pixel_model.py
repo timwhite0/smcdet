@@ -1,19 +1,24 @@
 #!/usr/bin/env python
-"""Misspecification study, end of step B: the chosen pixel model, refitted
-on all pixels outside the target, and the truth conversion under it.
+"""The pixel model of a cluster, fitted on all pixels outside the target, and
+the truth conversion under it.
 
-Chosen in misspec_stepB.py by held-out pixel log-likelihood: an empirical PSF
+    fit_pixel_model.py [--guess-law FILE]     (from the cluster's folder,
+                                               after fit_first_pass.py)
+
+The model was chosen for M71 by held-out pixel log-likelihood
+(experiments/m71/misspec_stepB.py): an empirical PSF
 (cubic B-spline core, radial wings) and Gaussian noise with variance
 rate / gain + dark + (c x star light)^2.
 
 Flux convention: a star's flux is its light within the (2 x 16 + 1)^2 pixels
 around it (the sampler's PSF patch sums to one); light farther out is "wing"
 light. The conversion from the catalog's V to this flux is re-measured here,
-since the convention differs from the pipeline PSF's used in step 1.
+since the convention differs from the pipeline PSF's used in the first pass.
 
 Writes data/pixel_model.pkl, data/colour_law.json, results/analysis/final.json.
 """
 
+import argparse
 import json
 import os
 import pickle
@@ -22,44 +27,44 @@ import sys
 import numpy as np
 from scipy import ndimage, spatial
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-
-from messier_shared import cluster  # noqa: E402
-
-cluster.use(os.path.dirname(os.path.abspath(__file__)))  # an M71 script
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-import misspec_common as mc  # noqa: E402
-import misspec_stepB as B  # noqa: E402
+from messier_shared import cluster  # noqa: E402
+from messier_shared import fit_common as mc  # noqa: E402
 from messier_shared import photometry as ph  # noqa: E402
 from messier_shared import pixfit as pf  # noqa: E402
-from misspec_step1 import block_bootstrap, mad, robust_poly  # noqa: E402
+from messier_shared.fit_common import block_bootstrap, mad, robust_poly  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 OUT = os.path.join(HERE, "results", "analysis")
 RADIUS = 16
 
 
 def main():
-    S, T, tied, free, shift = B.setup()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--guess-law", help="JSON file of the conversion used for the first guesses of the fluxes (default: the first pass's, data/colour_law_step1.json)")  # fmt: skip
+    args = ap.parse_args()
+    with open(args.guess_law or cluster.data("colour_law_step1.json")) as fh:
+        guess = json.load(fh)
+    S, T, tied, free, shift = mc.setup(guess)
     F = S["F"]
     g, dv = F["gain"], F["dark_variance"]
     n = len(S["cat"]["V"])
     V, VI = S["cat"]["V"], S["cat"]["VI"]
     rep = {}
-    B.log("empirical PSF on all pixels outside the target")
-    core0 = pf.SplineCore.from_image(ph.KLPsfRenderer().kl.at(1000, 1800), 9)
+    mc.log("empirical PSF on all pixels outside the target")
+    core0 = pf.SplineCore.from_image(ph.KLPsfRenderer().kl.at(*mc.psf_start()), 9)
     # saturated stars: wing fluxes held at the catalog's (checked below)
-    core, w, locs = pf.fit_empirical(S, T, core0, S["pix"], free, tied, shift, rounds=5, log=B.log, fit_sat=False)  # fmt: skip
+    core, w, locs = pf.fit_empirical(S, T, core0, S["pix"], free, tied, shift, rounds=5, log=mc.log, fit_sat=False)  # fmt: skip
 
     # noise: held-out residuals (pixel parities) over all blocks
     Tm = dict(T, locs=locs)
-    hv = B.heldout(S, Tm, tied, free, None, core, w, None, np.ones_like(S["pix"]), fit_sat=False)  # fmt: skip
+    hv = mc.heldout(S, Tm, tied, free, None, core, w, None, np.ones_like(S["pix"]), fit_sat=False)  # fmt: skip
     noise = pf.fit_noise(hv["d"], hv["rate"], hv["star"], g, dv, "prop")
     z = hv["d"] / np.sqrt(pf.variance(hv["rate"], hv["star"], g, dv, 0.0, noise["c"]))
     rep["noise"] = dict(c=noise["c"], z_robust_sd=float(mad(z)), z_sd=float(z.std()), over3=float((np.abs(z) > 3).mean()), over5=float((np.abs(z) > 5).mean()))  # fmt: skip
-    B.log(f"noise: c = {noise['c']:.4f}; held-out standardised residuals: robust sd {mad(z):.3f}, sd {z.std():.3f}, |z|>3 {np.mean(np.abs(z) > 3):.4f}, |z|>5 {np.mean(np.abs(z) > 5):.5f}")  # fmt: skip
+    mc.log(f"noise: c = {noise['c']:.4f}; held-out standardised residuals: robust sd {mad(z):.3f}, sd {z.std():.3f}, |z|>3 {np.mean(np.abs(z) > 3):.4f}, |z|>5 {np.mean(np.abs(z) > 5):.5f}")  # fmt: skip
 
     # final fit: fluxes for the conversion, background, per-block check
     nz = (0.0, noise["c"])
@@ -77,7 +82,7 @@ def main():
     slope = np.polyfit(star_b, bgb, 1, w=np.sqrt(npx[use]))
     rep["background"] = dict(offset=float(o["block_bg"][0]), block_sd=float(np.sqrt(np.average((bgb - np.average(bgb, weights=npx[use])) ** 2, weights=npx[use]))),
                              block_range=[float(bgb.min()), float(bgb.max())], slope_on_star_light=float(slope[0]), blocks=int(use.sum()))  # fmt: skip
-    B.log(f"background: {o['block_bg'][0]:+.2f} counts relative to the pipeline's sky; per 64-px block: sd {rep['background']['block_sd']:.2f}, range {bgb.min():+.1f}..{bgb.max():+.1f}, slope on star light {slope[0]:+.4f} ({use.sum()} blocks)")  # fmt: skip
+    mc.log(f"background: {o['block_bg'][0]:+.2f} counts relative to the pipeline's sky; per 64-px block: sd {rep['background']['block_sd']:.2f}, range {bgb.min():+.1f}..{bgb.max():+.1f}, slope on star light {slope[0]:+.4f} ({use.sum()} blocks)")  # fmt: skip
 
     # saturated stars: wing flux against the catalog's (their cores are masked)
     si = np.nonzero(T["saturated"])[0]
@@ -87,7 +92,7 @@ def main():
         sat.append(dict(loc=T["locs"][q].tolist(), catalog=float(T["guess"][q]), fitted=float(of["flux"][q]), npix=int(((dq >= 10) & (dq < 30)).sum())))  # fmt: skip
     ratio = np.array([e["fitted"] / e["catalog"] for e in sat if e["catalog"] > 0 and e["npix"] > 600])  # fmt: skip
     rep["saturated"] = dict(stars=sat, n=int(len(ratio)), ratio_median=float(np.median(ratio)), ratio_quartiles=np.percentile(ratio, [25, 75]).tolist(), log_sd=float(np.std(np.log(ratio[ratio > 0]))))  # fmt: skip
-    B.log(f"saturated stars seen through >= 600 pixels at 10-30 px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
+    mc.log(f"saturated stars seen through >= 600 pixels at 10-30 px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
 
     # the conversion V -> r under this PSF (same selection as step 1)
     flux, cat_locs = o["flux"][:n], S["cat"]["locs"]
@@ -120,7 +125,7 @@ def main():
                intercept_se=float(bs[:, 1].std()), slope_se=float(bs[:, 0].std()), at_1=float(np.polyval(c, 1.0)), at_1_se=float(np.polyval(bs.T, 1.0).std()))  # fmt: skip
     rep["colour_law"] = law
     rep["colour_law_step1"] = old
-    B.log(f"r - V = {law['intercept']:.4f} ({law['intercept_se']:.4f}) + {law['slope']:.4f} ({law['slope_se']:.4f}) (V - I), n = {law['n']}; at V - I = 1: {law['at_1']:+.4f} ({law['at_1_se']:.4f}); scatter of bright stars {mad(res[br]):.4f}, conversion scatter <= {intrinsic:.4f} mag. Under the pipeline PSF (step 1): {old['intercept']:.4f} + {old['slope']:.4f} (V - I)")  # fmt: skip
+    mc.log(f"r - V = {law['intercept']:.4f} ({law['intercept_se']:.4f}) + {law['slope']:.4f} ({law['slope_se']:.4f}) (V - I), n = {law['n']}; at V - I = 1: {law['at_1']:+.4f} ({law['at_1_se']:.4f}); scatter of bright stars {mad(res[br]):.4f}, conversion scatter <= {intrinsic:.4f} mag. Under the pipeline PSF (step 1): {old['intercept']:.4f} + {old['slope']:.4f} (V - I)")  # fmt: skip
     with open(os.path.join(HERE, "data", "colour_law.json"), "w") as f:
         json.dump(law, f, indent=1)
 
@@ -133,7 +138,7 @@ def main():
     rr = np.arange(0, 170.0)
     far = float((2 * np.pi * rr * pf.wing_value(w, rr))[rr > RADIUS].sum())
     rep["psf"] = dict(peak=float(patch.max()), patch_sum=float(pf.psf_patch(core, w, RADIUS).sum()), enclosed=encl, light_beyond_16=far, single_spline_error=float(chk / patch.max()))  # fmt: skip
-    B.log(f"PSF: peak {patch.max():.4f}; enclosed flux {encl}; light beyond 16 px: {100 * far:.1f}% of the flux; one spline for core + wing reproduces it to {100 * chk / patch.max():.3f}% of the peak")  # fmt: skip
+    mc.log(f"PSF: peak {patch.max():.4f}; enclosed flux {encl}; light beyond 16 px: {100 * far:.1f}% of the flux; one spline for core + wing reproduces it to {100 * chk / patch.max():.3f}% of the peak")  # fmt: skip
     model = dict(
         psf_table=table, psf_radius=RADIUS, core_coef=core.coef, wing_knots=pf.KNOTS, wing=w,
         gain=g, dark_variance=dv, noise_c=noise["c"], counts_per_nmgy=float(1 / np.median(F["calib"])),
@@ -144,7 +149,7 @@ def main():
         pickle.dump(model, f)
     with open(os.path.join(OUT, "final.json"), "w") as f:
         json.dump(rep, f, indent=1)
-    B.log("done")
+    mc.log("done")
 
 
 if __name__ == "__main__":
