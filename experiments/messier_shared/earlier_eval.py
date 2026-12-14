@@ -12,6 +12,13 @@ The rule, fixed before the target was read:
   reference  the Hubble catalog with its F606W magnitude taken as r, as in the
              earlier work; recall is over its stars brighter than the cut
              (22.065, the 1114 brightest of the earlier 100 x 100 region)
+
+Correction after the target was scored (2026-12-14): the reference first used
+the catalog's ground-system V (its column "Vground"), which is about 0.17
+magnitude fainter than F606W here and gives 1014 stars brighter than the cut in
+the earlier region. The catalog's F606W column ("Vvega") gives 1105, against
+the 1114 the earlier work reports, so that is the column they used and the
+primary reference now. The first version is kept as the variant "V ground".
   detections r magnitudes from the sampled fluxes; precision is over the
              detections brighter than the same cut (Regier 2025, section 6.2.3)
   region     reference stars and detections inside the rectangle (frame
@@ -32,6 +39,9 @@ others are printed beside it, each differing from the primary in one respect:
                 of this project's scoring (variant "masked in": kept)
   pool          partners need not pass the cut (variant "closed": one matching
                 between counted detections and counted reference stars)
+  V ground      variant: the catalog's ground-system V in place of F606W, for
+                its stars with a measured I and with this project's catalog
+                corrections (the reference of the first version)
   converted     variant: the reference magnitudes converted to r by the fitted
                 colour relation (this project's own convention)
   cut 22.5      variant: the cut Liu et al. state for their reference
@@ -55,6 +65,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 from messier_shared import cluster  # noqa: E402
+from messier_shared import common  # noqa: E402
 from messier_shared import score_runs as me  # noqa: E402
 
 HERE = cluster.root()
@@ -63,6 +74,7 @@ CUT = 22.065
 PRIMARY = dict(reference="f606w", one_to_one=True, drop_masked=True, pool="open", cut=CUT)  # fmt: skip
 VARIANTS = {
     "primary": {},
+    "V ground": dict(reference="vground"),
     "converted": dict(reference="converted"),
     "any": dict(one_to_one=False),
     "masked in": dict(drop_masked=False),
@@ -139,10 +151,27 @@ def local_rect(d, rect):
     return tuple(rect), (a0 - r0, a1 - r0, b0 - c0, b1 - c0)
 
 
+F606W_COLUMN = 3  # "Vvega" of the Hubble catalog file
+
+
+def f606w(d, margin=16):
+    """Positions (dataset coordinates) and F606W magnitudes of every star of
+    the Hubble catalog file within margin pixels of the dataset's image."""
+    locs = common.hubble_catalog()[0]
+    mag = np.loadtxt(common._lookup("HUBBLE"), skiprows=3, usecols=(F606W_COLUMN,))
+    r0, r1, c0, c1 = d["rect"]
+    locs = locs - np.array([r0, c0], dtype=np.float64)
+    k = (locs > -margin).all(1) & (locs[:, 0] < r1 - r0 + margin) & (locs[:, 1] < c1 - c0 + margin)  # fmt: skip
+    return locs[k], mag[k]
+
+
 def evaluate(o, d, rect, reference="f606w", one_to_one=True, drop_masked=True, pool="open", cut=CUT):  # fmt: skip
-    t = d["truths"]["law"]
-    rl = np.asarray(t["locs"], dtype=np.float64)
-    rm = np.asarray(t["V"] if reference == "f606w" else 22.5 - 2.5 * np.log10(t["flux"]), dtype=np.float64)  # fmt: skip
+    if reference == "f606w":
+        rl, rm = f606w(d)
+    else:
+        t = d["truths"]["law"]
+        rl = np.asarray(t["locs"], dtype=np.float64)
+        rm = np.asarray(t["V"] if reference == "vground" else 22.5 - 2.5 * np.log10(t["flux"]), dtype=np.float64)  # fmt: skip
     ok = np.isfinite(rm)
     rl, rm = rl[ok], rm[ok]
     dl = o["locs"].cpu().double().numpy()
