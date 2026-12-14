@@ -13,6 +13,9 @@ HUBBLE_FILE = "hlsp_acsggct_hst_acs-wfc_ngc6838_r.rdviq.cal.adj.zpt"
 # The target. Frozen: nothing is fitted, tuned or inspected inside it or
 # within regions.GAP pixels of it.
 TARGET = (900, 1220, 1728, 1888)  # 320 x 160
+# two 100 x 100 parts of the target without a masked pixel, above and below
+# its saturated stars, for the detection map (paper_figures.py maps)
+MAP_REGIONS = ((927, 1027, 1756, 1856), (1100, 1200, 1756, 1856))
 
 # development windows, outside the target and its gap
 DEV = dict(

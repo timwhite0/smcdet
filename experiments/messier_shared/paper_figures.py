@@ -37,7 +37,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 from messier_shared import cluster  # noqa: E402
-from messier_shared import evaluate as ev  # noqa: E402
 from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import study  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
@@ -60,12 +59,85 @@ def style(ax):
     ax.tick_params(colors=GREY, labelsize=8)
 
 
+def _on_image(ax, d, rect):
+    """The image inside rect (rows r0:r1, columns c0:c1 of the dataset) in
+    grey with an arcsinh stretch, without axes."""
+    r0, r1, c0, c1 = rect
+    img = d["image"].double().numpy()
+    override = d.get("params_override") or {}
+    level = float(override.get("background", np.median(img)))
+    scale = 3 * np.sqrt(max(level, 1.0))
+    top = np.arcsinh(np.quantile(img[r0:r1, c0:c1] - level, 0.999) / scale)
+    ax.imshow(np.arcsinh((img[r0:r1, c0:c1] - level) / scale), cmap="gray", vmin=-1.0, vmax=top, extent=(c0, c1, r1, r0), interpolation="nearest")  # fmt: skip
+    ax.set_xlim(c0, c1)
+    ax.set_ylim(r1, r0)
+    ax.set_aspect("equal")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for side in ax.spines.values():
+        side.set_visible(False)
+
+
+def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
+    """Detections on the image, one row per rectangle: the catalog's stars
+    (left, star markers) and the sources of num_catalogs posterior catalogs
+    (right, translucent dots), both coloured by flux on one logarithmic scale.
+    rects: rows and columns of the dataset (default the whole image); they
+    must have one shape. Marker sizes follow the number of stars shown."""
+    from matplotlib.colors import LogNorm
+
+    o, d = me.load(run)
+    o = me.with_truth(o, d, "law")
+    H, W = o["shape"]
+    rects = [(0, H, 0, W)] if rects is None else [tuple(r) for r in rects]
+    assert len({(r[1] - r[0], r[3] - r[2]) for r in rects}) == 1, rects
+    assert all(0 <= r[0] < r[1] <= H and 0 <= r[2] < r[3] <= W for r in rects), rects
+    norm = LogNorm(vmin=float(d["flux_lower_r"]), vmax=float(o["true_fluxes"].quantile(0.99)), clip=True)  # fmt: skip
+    pick = torch.zeros(o["num_catalogs"], dtype=torch.bool)
+    gen = torch.Generator().manual_seed(0)
+    pick[torch.randperm(o["num_catalogs"], generator=gen)[:num_catalogs]] = True
+    pick = pick[o["cat"].long()]
+
+    def inside(locs, r):
+        return (locs[:, 0] >= r[0]) & (locs[:, 0] < r[1]) & (locs[:, 1] >= r[2]) & (locs[:, 1] < r[3])  # fmt: skip
+
+    h, w = rects[0][1] - rects[0][0], rects[0][3] - rects[0][2]
+    fig, axes = plt.subplots(len(rects), 2, figsize=(width, width * len(rects) * h / (2 * w) * 0.94), constrained_layout=True, squeeze=False)  # fmt: skip
+    # marker areas (points^2) from the room each star has in a panel
+    room = (width * 72 / 2) ** 2 / max(max(int(inside(o["true_locs"], r).sum()) for r in rects), 1)  # fmt: skip
+    star = float(np.clip(0.30 * room, 14, 110))
+    # posterior dots: smaller and fainter where the field is denser
+    dot = float(np.clip(0.016 * room, 4.5, 9))
+    alpha = float(np.clip(0.05 + room / 10000, 0.06, 0.12))
+    for (left, right), r in zip(axes, rects):
+        _on_image(left, d, r)
+        _on_image(right, d, r)
+        k = inside(o["true_locs"], r)
+        sc = left.scatter(o["true_locs"][k, 1], o["true_locs"][k, 0], c=o["true_fluxes"][k], cmap="Wistia", norm=norm, s=star, marker="*", edgecolors="black", linewidths=0.5)  # fmt: skip
+        k = pick & inside(o["locs"], r)
+        right.scatter(o["locs"][k, 1], o["locs"][k, 0], c=o["fluxes"][k], cmap="Wistia", norm=norm, s=dot, alpha=alpha, linewidths=0, rasterized=True)  # fmt: skip
+    cb = fig.colorbar(sc, ax=axes.ravel().tolist(), fraction=0.025, pad=0.01, shrink=0.8)  # fmt: skip
+    cb.set_label("flux (nanomaggies)", fontsize=9)
+    cb.ax.tick_params(labelsize=8)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fig.savefig(path, dpi=170)
+    plt.close(fig)
+
+
 def maps(synthetic_image=0):
-    for run, name in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", "synth_map"), (f"new_real_target_{CONFIG}_s0", f"{TAG}_map")):  # fmt: skip
-        o, d = me.load(run)
-        o = me.with_truth(o, d, "law")
-        o["index"] = 0
-        ev.detection_map(o, os.path.join(FIGS, f"{name}.png"), title=False)
+    """synth_map.png (M71; <cluster>synth_map.png otherwise) and
+    <cluster>_map.png. The target's map shows the cluster's MAP_REGIONS
+    (frame rows and columns of unmasked parts of the target), if it sets them."""
+    field = cluster.field()
+    r0, _, c0, _ = cluster.target()
+    regions = getattr(field, "MAP_REGIONS", None)
+    rects = None if regions is None else [(a - r0, b - r0, c - c0, e - c0) for a, b, c, e in regions]  # fmt: skip
+    synth = "synth_map" if TAG == "m71" else f"{TAG}synth_map"
+    for run, name, rr in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", synth, None), (f"new_real_target_{CONFIG}_s0", f"{TAG}_map", rects)):  # fmt: skip
+        if not os.path.exists(cluster.results("runs", run + ".pt")):
+            print("no run yet for", name)
+            continue
+        detection_map(run, os.path.join(FIGS, f"{name}.png"), rr)
         print("wrote", name)
 
 
