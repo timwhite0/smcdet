@@ -78,7 +78,7 @@ def _on_image(ax, d, rect):
         side.set_visible(False)
 
 
-def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
+def detection_map(run, path, rects=None, num_catalogs=300, width=11.0, row_labels=None):
     """Detections on the image, one row per rectangle: the catalog's stars
     (left, star markers) and the sources of num_catalogs posterior catalogs
     (right, the same markers, translucent), both coloured and sized by flux on one
@@ -103,7 +103,7 @@ def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
         return (locs[:, 0] >= r[0]) & (locs[:, 0] < r[1]) & (locs[:, 1] >= r[2]) & (locs[:, 1] < r[3])  # fmt: skip
 
     h, w = rects[0][1] - rects[0][0], rects[0][3] - rects[0][2]
-    fig, axes = plt.subplots(len(rects), 2, figsize=(width, width * len(rects) * h / (2 * w) * 0.94), constrained_layout=True, squeeze=False)  # fmt: skip
+    fig, axes = plt.subplots(len(rects), 2, figsize=(width, width * len(rects) * h / (2 * w) * (0.94 if row_labels is None else 0.97)), constrained_layout=True, squeeze=False)  # fmt: skip
     # marker areas (points^2) from the room each star has in a panel
     room = (width * 72 / 2) ** 2 / max(max(int(inside(o["true_locs"], r).sum()) for r in rects), 1)  # fmt: skip
     star = float(np.clip(0.30 * room, 14, 110))
@@ -124,6 +124,13 @@ def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
         sc = left.scatter(o["true_locs"][k, 1], o["true_locs"][k, 0], c=o["true_fluxes"][k], cmap="Wistia", norm=norm, s=star * grow(o["true_fluxes"][k]), marker="*", edgecolors="black", linewidths=0.5)  # fmt: skip
         k = pick & inside(o["locs"], r)
         right.scatter(o["locs"][k, 1], o["locs"][k, 0], c=o["fluxes"][k], cmap="Wistia", norm=norm, s=star * grow(o["fluxes"][k]), marker="*", alpha=alpha, linewidths=0, rasterized=True)  # fmt: skip
+    if row_labels is not None:
+        # with labelled rows, the columns are labelled too
+        truth_name = "Hubble catalog" if d.get("world") is None else "True catalog"
+        axes[0, 0].set_title(truth_name, fontsize=11)
+        axes[0, 1].set_title(f"{num_catalogs} posterior catalogs", fontsize=11)
+        for (left, _), label in zip(axes, row_labels, strict=True):
+            left.set_ylabel(label, fontsize=11)
     cb = fig.colorbar(sc, ax=axes.ravel().tolist(), fraction=0.025, pad=0.01, shrink=0.8)  # fmt: skip
     cb.set_label("flux (nanomaggies)", fontsize=9)
     cb.ax.tick_params(labelsize=8)
@@ -140,11 +147,12 @@ def maps(synthetic_image=0):
     regions = getattr(field, "MAP_REGIONS", None)
     rects = None if regions is None else [(a - r0, b - r0, c - c0, e - c0) for a, b, c, e in regions]  # fmt: skip
     synth = f"{TAG}_synth_map"
-    for run, name, rr in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", synth, None), (f"new_real_target_{CONFIG}_s0", f"{TAG}_target_map", rects)):  # fmt: skip
+    labels = getattr(field, "MAP_LABELS", None)
+    for run, name, rr, lab in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", synth, None, None), (f"new_real_target_{CONFIG}_s0", f"{TAG}_target_map", rects, labels)):  # fmt: skip
         if not os.path.exists(cluster.results("runs", run + ".pt")):
             print("no run yet for", name)
             continue
-        detection_map(run, os.path.join(FIGS, f"{name}.png"), rr)
+        detection_map(run, os.path.join(FIGS, f"{name}.png"), rr, row_labels=lab)
         print("wrote", name)
 
 

@@ -16,6 +16,7 @@ TARGET = (900, 1220, 1728, 1888)  # 320 x 160
 # two 100 x 100 parts of the target without a masked pixel, above and below
 # its saturated stars, for the detection map (paper_figures.py maps)
 MAP_REGIONS = ((927, 1027, 1756, 1856), (1100, 1200, 1756, 1856))
+MAP_LABELS = ("Above the saturated stars", "Below the saturated stars")
 
 # development windows, outside the target and its gap
 DEV = dict(
