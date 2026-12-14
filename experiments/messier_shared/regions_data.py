@@ -353,13 +353,24 @@ PAD = 170  # surroundings needed for the wings, pixels
 SAT_CORE, BAD_GROW = 10, 2  # as in the analysis the model was fitted on
 
 
-def wing_kernel(model, pad=PAD):
-    """PSF beyond the patch, at integer offsets: [2 pad - 1, 2 pad - 1]."""
+def wing_kernel(model, pad=PAD, radius=None):
+    """PSF beyond the patch, at integer offsets: [2 pad - 1, 2 pad - 1].
+
+    radius: the sampler's patch radius if it is shorter than the fitted
+    model's (default: the model's). The kernel then also holds the model's
+    PSF (core and wing) between the two radii."""
     R = model["psf_radius"]
     k = pad - 1
     yy, xx = np.mgrid[-k : k + 1, -k : k + 1]
     out = pf.wing_value(model["wing"], np.hypot(yy, xx))
     out[(np.abs(yy) <= R) & (np.abs(xx) <= R)] = 0.0
+    if radius is not None and radius != R:
+        if not 0 < radius < R:
+            raise ValueError("the patch radius must be shorter than the model's")
+        patch = FullPsf(model).render_many(np.array([[0.5, 0.5]]))[0][0]
+        py, px = np.mgrid[-R : R + 1, -R : R + 1]
+        patch = np.where((np.abs(py) <= radius) & (np.abs(px) <= radius), 0.0, patch)
+        out[k - R : k + R + 1, k - R : k + R + 1] = patch
     return out
 
 
@@ -397,7 +408,16 @@ def saturated_table(model, version="law"):
 
 
 def new_prep(
-    image, sky, sat, bad, model, sat_locs=None, sat_flux=None, pad=PAD, iters=3
+    image,
+    sky,
+    sat,
+    bad,
+    model,
+    sat_locs=None,
+    sat_flux=None,
+    pad=PAD,
+    iters=3,
+    radius=None,
 ):
     """Valid pixels, fixed light and background level for the new model.
 
@@ -411,6 +431,9 @@ def new_prep(
     light of every other star beyond its PSF patch. The last is computed from
     the image itself: star light D = image - background - fixed light (zero on
     masked pixels) convolved with the PSF beyond the patch, iterated.
+
+    radius: the sampler's patch radius, if shorter than the model's (see
+    wing_kernel).
 
     Returns (valid [H, W] bool, fixed light [H, W] above the background level,
     background level, parts)."""
@@ -426,7 +449,7 @@ def new_prep(
         near = (sat_locs[:, 0] > -pad) & (sat_locs[:, 0] < Hp + pad) & (sat_locs[:, 1] > -pad) & (sat_locs[:, 1] < Wp + pad)  # fmt: skip
         L = star_light(model, sat_locs[near], (Hp, Wp))
         satl = np.tensordot(sat_flux[near] * model["counts_per_nmgy"], L, 1)
-    K = wing_kernel(model, pad)
+    K = wing_kernel(model, pad, radius)
     Wl = np.zeros((Hp, Wp))
     for _ in range(iters):
         D = np.where(valid, image - B - Wl - satl, 0.0)
@@ -473,9 +496,11 @@ def build_new(
     allow_target=False,
     params_name="params_r",
     min_flux=None,
+    psf_radius=None,
 ):
     """A dataset prepared for the new model (real image, or a simulated world
-    rendered with its surroundings; min_flux as in simulate)."""
+    rendered with its surroundings; min_flux as in simulate). psf_radius: the
+    sampler's patch radius, if shorter than the fitted model's."""
     check_rect(rect, allow_target)
     model = pixel_model()
     params = common.load_params(params_name)
@@ -487,11 +512,11 @@ def build_new(
         image = simulate(padded(rect), world, seed, old, world_model(), sky=sky, sat_by_mask=True, min_flux=min_flux).astype(np.float64)  # fmt: skip
     sl, sf = saturated_table(model)
     origin = np.array([rect[0] - PAD, rect[2] - PAD], dtype=np.float64)
-    valid, fixed, level, info = new_prep(image, sky, sat, bad, model, sl - origin, sf)
+    valid, fixed, level, info = new_prep(image, sky, sat, bad, model, sl - origin, sf, radius=psf_radius)  # fmt: skip
     inner = (slice(PAD, -PAD), slice(PAD, -PAD))
     d = dict(name=name, rect=rect, world=world, seed=seed, params=params_name, model="new",
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
-             fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=model["psf_radius"],
+             fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=psf_radius or model["psf_radius"],
              truths=truths(rect, seed), flux_to_r=1.0, flux_lower_r=float(params["flux_lower"]),
              params_override=dict(background=level), sat_rule="mask", prep=info)  # fmt: skip
     _save(d, name)
@@ -529,6 +554,7 @@ def build_synthetic(
     save=True,
     slot_density=None,
     latent_pad=None,
+    psf_radius=None,
 ):
     """A synthetic image from the new model and its prior (no
     misspecification, except what the preparation itself introduces): the
@@ -538,7 +564,10 @@ def build_synthetic(
 
     slot_density (slots per square pixel; default study.SLOT_DENSITY) and
     latent_pad (how far beyond the image the slot prior reaches; default
-    common.LATENT_PAD) set the slot prior the sources are drawn from."""
+    common.LATENT_PAD) set the slot prior the sources are drawn from.
+    psf_radius: the sampler's patch radius, if shorter than the fitted
+    model's; the image is the same, and the light between the two radii moves
+    from the sampler's sources to the fixed light."""
     from messier_shared.simulate import flux_kwargs, make_layout
     from smcdet.distributions import TruncatedBrokenPareto
     from smcdet.prior import CellPrior
@@ -572,12 +601,12 @@ def build_synthetic(
     image, _ = render_new(al + PAD, af, (H + 2 * PAD, W + 2 * PAD), model, level, rng)
     sky = np.full(image.shape, level - model["background_offset"])
     none = np.zeros(image.shape, bool)
-    valid, fixed, lv, info = new_prep(image, sky, none, none, model)
+    valid, fixed, lv, info = new_prep(image, sky, none, none, model, radius=psf_radius)
     # what the preparation should have found: the light beyond the patch
     inner = (slice(PAD, -PAD), slice(PAD, -PAD))
     d = dict(name=name, rect=None, world="synthetic", seed=seed, params=params_name, model="new",
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
-             fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=model["psf_radius"],
+             fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=psf_radius or model["psf_radius"],
              truths=dict(law=dict(locs=tl, flux=tf, V=np.full(len(tf), np.nan))), flux_to_r=1.0, slot_density=density, latent_pad=P,
              flux_lower_r=float(params["flux_lower"]), params_override=dict(background=lv), sat_rule="mask", prep=info)  # fmt: skip
     if save:
