@@ -46,6 +46,7 @@ import math
 import os
 import sys
 
+import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 
@@ -495,6 +496,20 @@ def ratio(num, den, gen, reps=1000):
     return est, boot.std(0)
 
 
+def f1_se(em, et, tm, tt, reps=1000, seed=0):
+    """Bootstrap (over images, or blocks) standard error of the F1 score of
+    pooled precision em / et and recall tm / tt, each [I, bins]. Precision,
+    recall and F1 are recomputed from the same resampled images, so their
+    dependence is kept. Its own random stream: the draws of summarize, and
+    with them every other entry of a summary, stay as they were."""
+    g = torch.Generator().manual_seed(seed)
+    idx = torch.randint(len(em), (reps, len(em)), generator=g)
+    p = em.double()[idx].sum(1) / et.double()[idx].sum(1)
+    r = tm.double()[idx].sum(1) / tt.double()[idx].sum(1)
+    # a resample with no sources in a bin is left out of that bin's spread
+    return torch.from_numpy(np.nanstd((2 * p * r / (p + r)).numpy(), axis=0))
+
+
 def summarize(per_image, gen):
     """Pool per-image metrics into estimates with standard errors."""
     S = {"num_images": len(per_image)}
@@ -531,6 +546,7 @@ def summarize(per_image, gen):
     S["recall"] = ratio(stack("match_tm"), stack("match_tt"), gen)
     p, r = S["precision"][0], S["recall"][0]
     S["f1"] = 2 * p * r / (p + r)
+    S["f1_se"] = f1_se(*(stack("match_" + k) for k in ("em", "et", "tm", "tt")))
     for size in CONF_SIZES:
         # metrics cached before a size was added do not have it
         if all(f"conf{size}" in m for m in per_image):
@@ -895,7 +911,7 @@ def manuscript_figures(S, prefix, size=8, count_size=None):
     # precision, recall and F1 in three panels, half-magnitude bins
     fig, axes = plt.subplots(1, 3, figsize=(14, 4.6))
     p, r = S["precision"], S["recall"]
-    for ax, (name, e, se) in zip(axes, (("Precision", *p), ("Recall", *r), ("F1 score", S["f1"], None))):  # fmt: skip
+    for ax, (name, e, se) in zip(axes, (("Precision", *p), ("Recall", *r), ("F1 score", S["f1"], S.get("f1_se")))):  # fmt: skip
         _style(ax)
         xs = bin_axis(ax, MATCH_EDGES, 8)
         ok = torch.isfinite(e)
