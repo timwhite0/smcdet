@@ -81,7 +81,8 @@ def _on_image(ax, d, rect):
 def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
     """Detections on the image, one row per rectangle: the catalog's stars
     (left, star markers) and the sources of num_catalogs posterior catalogs
-    (right, translucent dots), both coloured by flux on one logarithmic scale.
+    (right, translucent dots), both coloured and sized by flux on one
+    logarithmic scale.
     rects: rows and columns of the dataset (default the whole image); they
     must have one shape. Marker sizes follow the number of stars shown."""
     from matplotlib.colors import LogNorm
@@ -109,13 +110,21 @@ def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
     # posterior dots: smaller and fainter where the field is denser
     dot = float(np.clip(0.016 * room, 4.5, 9))
     alpha = float(np.clip(0.05 + room / 10000, 0.06, 0.12))
+    lo, hi = np.log(norm.vmin), np.log(norm.vmax)
+
+    def grow(flux):
+        """Marker area relative to the base: 0.4 at the faint limit, 2.5 at
+        the top of the colour scale, linear in log flux between."""
+        t = ((torch.log(flux.double().clamp(min=1e-12)) - lo) / (hi - lo)).clamp(0, 1)
+        return 0.4 + 2.1 * t
+
     for (left, right), r in zip(axes, rects):
         _on_image(left, d, r)
         _on_image(right, d, r)
         k = inside(o["true_locs"], r)
-        sc = left.scatter(o["true_locs"][k, 1], o["true_locs"][k, 0], c=o["true_fluxes"][k], cmap="Wistia", norm=norm, s=star, marker="*", edgecolors="black", linewidths=0.5)  # fmt: skip
+        sc = left.scatter(o["true_locs"][k, 1], o["true_locs"][k, 0], c=o["true_fluxes"][k], cmap="Wistia", norm=norm, s=star * grow(o["true_fluxes"][k]), marker="*", edgecolors="black", linewidths=0.5)  # fmt: skip
         k = pick & inside(o["locs"], r)
-        right.scatter(o["locs"][k, 1], o["locs"][k, 0], c=o["fluxes"][k], cmap="Wistia", norm=norm, s=dot, alpha=alpha, linewidths=0, rasterized=True)  # fmt: skip
+        right.scatter(o["locs"][k, 1], o["locs"][k, 0], c=o["fluxes"][k], cmap="Wistia", norm=norm, s=dot * grow(o["fluxes"][k]), alpha=alpha, linewidths=0, rasterized=True)  # fmt: skip
     cb = fig.colorbar(sc, ax=axes.ravel().tolist(), fraction=0.025, pad=0.01, shrink=0.8)  # fmt: skip
     cb.set_label("flux (nanomaggies)", fontsize=9)
     cb.ax.tick_params(labelsize=8)
