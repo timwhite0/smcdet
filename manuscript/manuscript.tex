@@ -867,15 +867,15 @@ Precision minus recall & -- & -- & -- \\
 
 \begin{stubnote}
     \item The $100{\times}100$-pixel region of M2 cataloged by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}, which lies inside our target region.
-    \item Their scoring rule, applied to our catalogs: a detection matches a Hubble star if it is within 0.5 pixels and 0.5 magnitude, with the Hubble F606W magnitude taken as $r$; recall over the 1{,}114 Hubble stars brighter than magnitude 22.065 and precision over the inferred stars brighter than the same limit; each posterior catalog scored and the scores averaged.
-    \item Choices the earlier papers leave open (one-to-one matching, masked pixels), and the sensitivity of our scores to them; the scoring rule was fixed before the target region was read.
+    \item The scoring rule of \cite{regier2025inprep}, taken from that paper's code and applied to our catalogs: the Hubble catalog's $V$ flux multiplied by 1.15 is taken as the $r$ flux; one one-to-one matching between the Hubble stars and the detections in the region, a pair allowed within 0.5 pixels and 0.5 magnitude; recall over the 1{,}076 Hubble stars brighter than magnitude 22.065 (1.4928 nanomaggies) and precision over the detections brighter than the same limit; no pixels masked. The number of stars is counted to magnitude 22.130, where the Hubble catalog has 1{,}114. Each of our posterior catalogs is scored and the scores averaged, as was done for PCAT; BLISS and StarNet are scored on a single point estimate.
+    \item To disclose: a scoring rule was fixed before the target region was read, but it used a different reference magnitude and two separate matchings; it was replaced by the rule above after the target was scored, once the earlier code had been read. The sampler was run once and not changed. The F1 score is 0.50 to 0.51 under every version of the rule we tried.
     \item The comparison (\autoref{tab:m2_earlier}): precision, recall, F1 score, and the posterior number of stars with its 90\% interval against the true number. The other methods' figures are those reported in their papers.
     \item Differences to state: our prior and our other criteria use Hubble magnitudes converted to $r$, while this table follows the earlier convention; runtimes and hardware.
 \end{stubnote}
 
 \begin{table}[tp]
 \centering
-\caption[M2: Comparison with earlier methods]{\textbf{Placeholder.} Precision, recall, F1 score, and number of stars brighter than magnitude 22.065 in the $100{\times}100$-pixel region of M2, for earlier methods (as reported by \citealt{liu2023variational} and \citealt{regier2025inprep}) and for spatially autoregressive SMC. The Hubble catalog has 1{,}114 such stars.}
+\caption[M2: Comparison with earlier methods]{Precision, recall, and F1 score for stars brighter than magnitude 22.065, and the number of stars brighter than magnitude 22.130, in the $100{\times}100$-pixel region of M2, for earlier methods (as reported by \citealt{liu2023variational} and \citealt{regier2025inprep}) and for spatially autoregressive SMC. The Hubble catalog has 1{,}114 stars brighter than magnitude 22.130. Our scores are averages over 2{,}500 posterior catalogs.}
 \label{tab:m2_earlier}
 \small
 \begin{tabular}{lcccc}
@@ -886,7 +886,7 @@ DAOPHOT & 0.65 & 0.20 & 0.31 & 357 \\
 PCAT & 0.37 & 0.55 & 0.44 & 1672 (1664, 1680) \\
 StarNet & 0.48 & 0.53 & 0.50 & 1462 (1430, 1497) \\
 BLISS & 0.58 & 0.55 & 0.57 & 1171 (1146, 1199) \\
-Spatially autoregressive SMC & -- & -- & -- & -- \\
+Spatially autoregressive SMC & 0.49 & 0.52 & 0.50 & 1201 (1178, 1228) \\
 \bottomrule
 \end{tabular}
 \end{table}
