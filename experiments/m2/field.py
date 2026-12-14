@@ -42,4 +42,15 @@ FIRST_PASS_FREE_V = 21.0
 # region is fitted from stars at the region's own distances (fit_prior.py).
 PRIOR_CENTRE = CENTRE
 
-DETECTION_MAG = 24.0  # provisional (M71's); set when the prior is fitted
+DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
+
+# The sampler's PSF patch reaches 8 pixels (the fitted model's reaches 16);
+# the light between the two is part of the fixed light (regions_data.py).
+PSF_RADIUS = 8
+
+# The configuration of the reported runs: M71's (tile 16, image padding 4,
+# latent padding 8, 50 histories x 50 particles) with 128 slots per 16 x 16
+# tile, for 54 expected stars per tile in the target (about 95 in its densest
+# tile). The dense window (115 per tile, 180 in its densest) has 208.
+OFFICIAL = "S128H_t16_i4_l8_k50m50"
+REGION_CONFIG = dict(dense="S208H_t16_i4_l8_k50m50")

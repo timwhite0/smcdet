@@ -353,6 +353,12 @@ PAD = 170  # surroundings needed for the wings, pixels
 SAT_CORE, BAD_GROW = 10, 2  # as in the analysis the model was fitted on
 
 
+def patch_radius():
+    """The sampler's PSF patch radius for this cluster, if its definition sets
+    one shorter than the fitted model's (PSF_RADIUS); otherwise None."""
+    return getattr(cluster.field(), "PSF_RADIUS", None)
+
+
 def wing_kernel(model, pad=PAD, radius=None):
     """PSF beyond the patch, at integer offsets: [2 pad - 1, 2 pad - 1].
 
@@ -500,7 +506,10 @@ def build_new(
 ):
     """A dataset prepared for the new model (real image, or a simulated world
     rendered with its surroundings; min_flux as in simulate). psf_radius: the
-    sampler's patch radius, if shorter than the fitted model's."""
+    sampler's patch radius, if shorter than the fitted model's (default: the
+    cluster's PSF_RADIUS, if it sets one)."""
+    if psf_radius is None:
+        psf_radius = patch_radius()
     check_rect(rect, allow_target)
     model = pixel_model()
     params = common.load_params(params_name)
@@ -566,8 +575,11 @@ def build_synthetic(
     latent_pad (how far beyond the image the slot prior reaches; default
     common.LATENT_PAD) set the slot prior the sources are drawn from.
     psf_radius: the sampler's patch radius, if shorter than the fitted
-    model's; the image is the same, and the light between the two radii moves
-    from the sampler's sources to the fixed light."""
+    model's (default: the cluster's PSF_RADIUS, if it sets one); the image is
+    the same, and the light between the two radii moves from the sampler's
+    sources to the fixed light."""
+    if psf_radius is None:
+        psf_radius = patch_radius()
     from messier_shared.simulate import flux_kwargs, make_layout
     from smcdet.distributions import TruncatedBrokenPareto
     from smcdet.prior import CellPrior

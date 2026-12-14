@@ -65,7 +65,7 @@ def gpu_sampler(gpu, stop, out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
-    ap.add_argument("--config", default=study.OFFICIAL)
+    ap.add_argument("--config", help="default: the cluster's official configuration")
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tag", default="")
@@ -74,6 +74,8 @@ def main():
     ap.add_argument("--torch-profiler", action="store_true")
     args = ap.parse_args()
     tempered.TemperedSMC.run = _keep_tau(tempered.TemperedSMC.run)
+    if args.config is None:
+        args.config = study.OFFICIAL
     cfg = study.CONFIGS[args.config]
     torch.set_default_device(f"cuda:{args.gpu}")
     dev = torch.get_default_device()

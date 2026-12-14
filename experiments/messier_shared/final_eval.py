@@ -73,13 +73,14 @@ def build_dev(prefix="new_real_"):
 def launch(gpus, dev_gpus):
     logs = os.path.join(HERE, "logs")
     os.makedirs(logs, exist_ok=True)
-    jobs = [(g, [f"final_syn_{k}" for k in range(j, NUM, len(gpus))], f"final_syn_gpu{g}") for j, g in enumerate(gpus)]  # fmt: skip
-    jobs += [(g, [name], f"final_{name}") for g, name in zip(dev_gpus, DEV)]
-    for g, names, tag in jobs:
-        cmd = [sys.executable, os.path.join(SHARED, "run_sampler.py"), *names, "--gpu", str(g), "--config", CONFIG]  # fmt: skip
+    jobs = [(g, [f"final_syn_{k}" for k in range(j, NUM, len(gpus))], f"final_syn_gpu{g}", CONFIG) for j, g in enumerate(gpus)]  # fmt: skip
+    # a development region runs with its own configuration if it has one
+    jobs += [(g, [name], f"final_{name}", study.region_config(name[len("new_real_"):])) for g, name in zip(dev_gpus, DEV)]  # fmt: skip
+    for g, names, tag, config in jobs:
+        cmd = [sys.executable, os.path.join(SHARED, "run_sampler.py"), *names, "--gpu", str(g), "--config", config]  # fmt: skip
         log = open(os.path.join(logs, f"{tag}.log"), "a")
         p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True)  # fmt: skip
-        print(f"pid {p.pid}: GPU {g}: {' '.join(names)}")
+        print(f"pid {p.pid}: GPU {g}: {' '.join(names)} ({config})")
 
 
 def main():

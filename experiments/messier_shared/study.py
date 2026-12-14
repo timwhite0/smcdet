@@ -179,6 +179,17 @@ for _s in (64, 80, 96, 112, 128, 144, 160, 176, 192):
 for _s in (80, 128):
     for _t in (8, 16):
         CONFIGS[f"S{_s}H_t{_t}_i4_l4_k50m50"] = dict(_padding(_t, 4, 4, slot_density=_s / 256, history_selection="per_group"), groups=50, per_group=50)  # fmt: skip
+CONFIGS["S208H_t16_i4_l8_k50m50"] = dict(CONFIGS["S40H_t16_i4_l8_k50m50"], slot_density=208 / 256)  # fmt: skip
+
+
+def region_config(region):
+    """The configuration of a development region: the official one, unless
+    the cluster's definition names another for it (REGION_CONFIG; a region
+    much denser than the target needs more slots)."""
+    field = cluster.field()
+    return getattr(field, "REGION_CONFIG", {}).get(region, field.OFFICIAL)
+
+
 # The same sampler with each move scored on the pixels it changes
 # (smcdet/tempered_local.py: the same kernel, less arithmetic when the PSF
 # patch is smaller than the window).
