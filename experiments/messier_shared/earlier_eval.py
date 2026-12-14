@@ -214,6 +214,66 @@ def evaluate(o, d, rect, reference="f606w", one_to_one=True, drop_masked=True, p
     )
 
 
+def bliss_rule(o, d, rect, pool_cut=None, count_cut=CUT):
+    """The rule of the BLISS code (bliss/encoder/metrics.py with the config of
+    case_studies/spatial_tiling/m2, and m2.ipynb there), per sampled catalog:
+
+      reference  column 9 of the Hubble file, flux times 1.15, for the stars
+                 inside the region (those brighter than pool_cut, if given)
+      matching   one largest one-to-one matching between all those reference
+                 stars and all detections inside the region, a pair allowed
+                 within 0.5 pixels (Euclidean) and 0.5 magnitude
+                 (CatalogMatcher: its assignment cost is the distance plus
+                 1e20 for a disallowed pair)
+      counted    reference stars brighter than count_cut by their own
+                 magnitude and detections brighter than it by theirs
+                 (DetectionPerformance drops its faintest flux bin, at most
+                 1.4928 nanomaggies, which is magnitude 22.065)
+      masking    none
+
+    A largest matching is not unique, so the scores can differ in the third
+    decimal from another implementation's."""
+    rl, rm = f606w(d, column=9, flux_factor=1.15)
+    k = inside(rl, rect) & (rm < (np.inf if pool_cut is None else pool_cut))
+    rl, rm = rl[k], rm[k]
+    dl = o["locs"].cpu().double().numpy()
+    dm = 22.5 - 2.5 * np.log10(o["fluxes"].cpu().double().numpy() * d["flux_to_r"])
+    cat = o["cat"].cpu().numpy()
+    k = inside(dl, rect)
+    dl, dm, cat = dl[k], dm[k], cat[k]
+    order = np.argsort(cat, kind="stable")
+    bounds = np.searchsorted(cat[order], np.arange(o["num_catalogs"] + 1))
+    rows = []
+    for c in range(o["num_catalogs"]):
+        i = order[bounds[c] : bounds[c + 1]]
+        p = pairs(dl[i], dm[i], rl, rm)
+        g = csr_matrix((np.ones(len(p), dtype=np.int8), (p[:, 0], p[:, 1])), shape=(len(i), len(rl)))  # fmt: skip
+        col = maximum_bipartite_matching(g, perm_type="column")  # per detection
+        dc, rc = dm[i] < count_cut, rm < count_cut
+        hit_r = np.zeros(len(rl), dtype=bool)
+        hit_r[col[col >= 0]] = True
+        pr = ((col >= 0) & dc).sum() / max(dc.sum(), 1)
+        re = (hit_r & rc).sum() / max(rc.sum(), 1)
+        rows.append((pr, re, 2 * pr * re / max(pr + re, 1e-12), dc.sum()))
+    a = np.array(rows)
+    return dict(
+        precision=a[:, 0].mean(),
+        recall=a[:, 1].mean(),
+        f1=a[:, 2].mean(),
+        f1_sd=a[:, 2].std(),
+        f1_of_means=2
+        * a[:, 0].mean()
+        * a[:, 1].mean()
+        / (a[:, 0].mean() + a[:, 1].mean()),
+        stars=a[:, 3].mean(),
+        stars_q05=float(np.quantile(a[:, 3], 0.05)),
+        stars_q95=float(np.quantile(a[:, 3], 0.95)),
+        reference_stars=int((rm < count_cut).sum()),
+        reference_pool=len(rm),
+        catalogs=len(a),
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
@@ -230,6 +290,9 @@ def main():
     for name, change in VARIANTS.items():
         r = res[name] = evaluate(o, d, rect, **{**PRIMARY, **change})
         print(f"{name:12s}{r['precision']:10.3f}{r['recall']:8.3f}{r['f1']:7.3f}{r['f1_sd']:8.3f}{r['stars']:9.1f}{'(%d, %d)' % (r['stars_q05'], r['stars_q95']):>15s}{r['reference_stars']:11d}")  # fmt: skip
+    for name, kw in (("BLISS rule", dict(pool_cut=22.565)), ("BLISS, all", dict()), ("BLISS 22.130", dict(pool_cut=22.130, count_cut=22.130))):  # fmt: skip
+        r = res[name] = bliss_rule(o, d, rect, **kw)
+        print(f"{name:12s}{r['precision']:10.3f}{r['recall']:8.3f}{r['f1']:7.3f}{r['f1_sd']:8.3f}{r['stars']:9.1f}{'(%d, %d)' % (r['stars_q05'], r['stars_q95']):>15s}{r['reference_stars']:11d}   pool {r['reference_pool']}")  # fmt: skip
     print(f"unmasked fraction of the region: {res['primary']['valid_fraction']:.3f}")
     with open(os.path.join(OUT, f"earlier_{args.name}.json"), "w") as f:
         json.dump(dict(run=args.run, rect=frame_rect, primary=PRIMARY, results=res), f, indent=1)  # fmt: skip
