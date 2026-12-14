@@ -77,7 +77,10 @@ NEAR_EDGES = [0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 100.0]
 FAINT = 2.5  # nmgy (mag 21.5): "faint" sources for the profiles
 BRIGHT = 500.0  # nmgy (mag 15.75): "bright" true sources
 LEVELS = [0.5, 0.9]
-CONF_MAX = 8  # counts per 8x8 cell are clipped here in the confusion matrix
+CONF_MAX = 8  # counts per region are clipped here in the confusion matrix
+# region sizes of the confusion matrices ("conf8", "conf4"): 8x8 as reported
+# for M71, 4x4 for denser fields, where an 8x8 region holds too many sources
+CONF_SIZES = (8, 4)
 
 
 def mags(fluxes):
@@ -242,16 +245,19 @@ def image_metrics(o, gen, num_match=50):
     # --- confusion matrix of true vs posterior source counts per 8x8 cell
     # (rows: truth, columns: draw, both clipped at CONF_MAX; each cell adds
     # its distribution over draws, so every row sums to the number of cells)
-    draws, truth = unit_tables(o, 8)["count"]
-    conf = torch.zeros(CONF_MAX + 1, CONF_MAX + 1, dtype=torch.float64)
-    row = truth.clamp(max=CONF_MAX).long().expand_as(draws).reshape(-1)
-    col = draws.clamp(max=CONF_MAX).long().reshape(-1)
-    conf.view(-1).index_add_(
-        0,
-        row * (CONF_MAX + 1) + col,
-        torch.full((len(row),), 1.0 / P, dtype=torch.float64),
-    )
-    out["conf8"] = conf
+    for size in CONF_SIZES:
+        if shape[0] % size or shape[1] % size:
+            continue
+        draws, truth = unit_tables(o, size)["count"]
+        conf = torch.zeros(CONF_MAX + 1, CONF_MAX + 1, dtype=torch.float64)
+        row = truth.clamp(max=CONF_MAX).long().expand_as(draws).reshape(-1)
+        col = draws.clamp(max=CONF_MAX).long().reshape(-1)
+        conf.view(-1).index_add_(
+            0,
+            row * (CONF_MAX + 1) + col,
+            torch.full((len(row),), 1.0 / P, dtype=torch.float64),
+        )
+        out[f"conf{size}"] = conf
     if not oracle:
         t = unit_tables(o, tuple(shape))  # the whole image as one unit
         assert t["count"][1].numel() == 1
@@ -397,16 +403,19 @@ def block_metrics(o, gen, block=32, num_match=50, min_valid=0.5):
                     out[b][f"{q}{size}_{part}_pit"] = u[m]
                     out[b][f"{q}{size}_{part}_bias"] = bias[m]
     # --- confusion matrix of true vs posterior counts per 8x8 cell
-    draws, truth = unit_tables(o, 8)["count"]
-    ub, use = units(8)
-    n = CONF_MAX + 1
-    row = truth.clamp(max=CONF_MAX).long().expand_as(draws)
-    col = draws.clamp(max=CONF_MAX).long()
-    key = (ub * n * n + row * n + col)[:, use].reshape(-1)
-    conf = torch.zeros(nb * n * n, dtype=torch.float64)
-    conf.index_add_(0, key, torch.full((len(key),), 1.0 / P, dtype=torch.float64))
-    for b in range(nb):
-        out[b]["conf8"] = conf.view(nb, n, n)[b]
+    for size in CONF_SIZES:
+        if H % size or W % size:
+            continue
+        draws, truth = unit_tables(o, size)["count"]
+        ub, use = units(size)
+        n = CONF_MAX + 1
+        row = truth.clamp(max=CONF_MAX).long().expand_as(draws)
+        col = draws.clamp(max=CONF_MAX).long()
+        key = (ub * n * n + row * n + col)[:, use].reshape(-1)
+        conf = torch.zeros(nb * n * n, dtype=torch.float64)
+        conf.index_add_(0, key, torch.full((len(key),), 1.0 / P, dtype=torch.float64))  # fmt: skip
+        for b in range(nb):
+            out[b][f"conf{size}"] = conf.view(nb, n, n)[b]
     # whole-image ranks: only to keep the random stream as in image_metrics
     t = unit_tables(o, tuple(shape))
     for q in ("count", "flux"):
@@ -522,7 +531,10 @@ def summarize(per_image, gen):
     S["recall"] = ratio(stack("match_tm"), stack("match_tt"), gen)
     p, r = S["precision"][0], S["recall"][0]
     S["f1"] = 2 * p * r / (p + r)
-    S["conf8"] = stack("conf8").sum(0)
+    for size in CONF_SIZES:
+        # metrics cached before a size was added do not have it
+        if all(f"conf{size}" in m for m in per_image):
+            S[f"conf{size}"] = stack(f"conf{size}").sum(0)
     S["match_sums"] = {k: stack("match_" + k).sum(0) for k in ("et", "em", "tt", "tm")}
     # draws of the totals over images: catalogs are independent across images,
     # so adding the k-th picked catalog of every image gives one joint draw
@@ -741,18 +753,39 @@ def _style(ax):
         ax.spines[sp].set_visible(False)
 
 
-def counts_panel(fig, ax, S, title=True):
-    """True against posterior source count per 8x8 region (confusion matrix
-    over regions and posterior catalogs; symmetric if calibrated)."""
-    c = S["conf8"]
-    im = ax.imshow(c.numpy(), cmap="Blues", origin="lower")
+MIRROR_MIN = 5.0  # both cells of a mirror pair need this much to be shaded
+
+
+def mirror_difference(c):
+    """For each off-diagonal cell of a confusion matrix, its difference from
+    its mirror cell as a proportion of the smaller of the two (the shading of
+    Regier 2025, figures 7 and 11); nan on the diagonal and where either cell
+    is below MIRROR_MIN. Zero everywhere means the posterior counts and the
+    true counts are exchangeable, as they are under a calibrated posterior."""
+    small = torch.minimum(c, c.T)
+    d = (c - c.T) / small.clamp(min=1e-12)
+    d[small < MIRROR_MIN] = float("nan")
+    d.fill_diagonal_(float("nan"))
+    return d
+
+
+def counts_panel(fig, ax, S, title=True, size=8):
+    """True against posterior source count per size x size region: confusion
+    matrix over regions and posterior catalogs (each region adds its
+    distribution over the catalogs, so an entry times the number of catalogs
+    is a number of sampled counts). Cells are shaded by mirror_difference."""
+    from matplotlib.colors import LinearSegmentedColormap
+
+    c = S[f"conf{size}"]
+    cmap = LinearSegmentedColormap.from_list("mirror", [ACCENT, "#f2f2f2", WARM])
+    cmap.set_bad("#ffffff")
+    im = ax.imshow(mirror_difference(c).numpy(), cmap=cmap, vmin=-1, vmax=1, origin="lower")  # fmt: skip
     n = c.shape[0]
     for i in range(n):
         for j in range(n):
             v = c[i, j].item()
             if v >= 0.5:
-                ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7,
-                        color="white" if v > 0.6 * c.max().item() else INK)  # fmt: skip
+                ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7, color=INK)  # fmt: skip
     ticks = [str(k) for k in range(n - 1)] + [f"{n - 1}+"]
     ax.set_xticks(range(n), ticks, fontsize=8)
     ax.set_yticks(range(n), ticks, fontsize=8)
@@ -760,8 +793,10 @@ def counts_panel(fig, ax, S, title=True):
     ax.set_ylabel("true source count", fontsize=9)
     if title:
         asym = (c - c.T).abs().sum().item() / (2 * c.sum().item())
-        ax.set_title(f"source counts per 8x8 region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=INK)  # fmt: skip
-    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        ax.set_title(f"source counts per {size}x{size} region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=INK)  # fmt: skip
+    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, extend="both")
+    cb.set_label("difference from mirror cell, relative to the smaller", fontsize=8)
+    cb.ax.tick_params(labelsize=8)
 
 
 def coverage_panel(ax, S, size=16, title=True):
@@ -828,7 +863,7 @@ def paper_figure(config, S, path):
     plt.close(fig)
 
 
-def manuscript_figures(S, prefix, size=8):
+def manuscript_figures(S, prefix, size=8, count_size=None):
     """The manuscript's figures, one file each and without titles (the
     captions carry them): PREFIX_counts.png (true against posterior source
     count per 8x8 region), PREFIX_coverage.png (interval coverage of the count
@@ -840,8 +875,10 @@ def manuscript_figures(S, prefix, size=8):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, ax = plt.subplots(figsize=(5.2, 4.4))
-    counts_panel(fig, ax, S, title=False)
+    if count_size is None:  # the cluster's choice (field.COUNT_REGION), else 8x8
+        count_size = getattr(cluster.field(), "COUNT_REGION", 8)
+    fig, ax = plt.subplots(figsize=(5.6, 4.4))
+    counts_panel(fig, ax, S, title=False, size=count_size)
     fig.tight_layout()
     fig.savefig(prefix + "_counts.png", dpi=200)
     plt.close(fig)

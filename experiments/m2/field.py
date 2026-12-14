@@ -53,6 +53,9 @@ PSF_RADIUS = 8
 # tile, for 54 expected stars per tile in the target (about 95 in its densest
 # tile). The dense window (115 per tile, 180 in its densest) has 208.
 OFFICIAL = "S128H_t16_i4_l8_k50m50"
+# region of the count confusion matrix: 4 x 4 pixels hold about as many of
+# M2's stars (3.4 expected) as 8 x 8 hold of M71's (2.2)
+COUNT_REGION = 4
 # the target's prior, as fitted (fit_prior.py); target_eval.py checks it
 TARGET_PRIOR = dict(counts_rate=0.2103, flux_lower=0.2512, noise_c=0.0329)
 REGION_CONFIG = dict(dense="S208H_t16_i4_l8_k50m50")
