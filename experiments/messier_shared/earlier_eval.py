@@ -74,6 +74,8 @@ CUT = 22.065
 PRIMARY = dict(reference="f606w", one_to_one=True, drop_masked=True, pool="open", cut=CUT)  # fmt: skip
 VARIANTS = {
     "primary": {},
+    "V x 1.15": dict(reference="v115", cut=22.130),
+    "V x 1.15 in": dict(reference="v115", cut=22.130, drop_masked=False),
     "V ground": dict(reference="vground"),
     "converted": dict(reference="converted"),
     "any": dict(one_to_one=False),
@@ -154,11 +156,13 @@ def local_rect(d, rect):
 F606W_COLUMN = 3  # "Vvega" of the Hubble catalog file
 
 
-def f606w(d, margin=16):
-    """Positions (dataset coordinates) and F606W magnitudes of every star of
-    the Hubble catalog file within margin pixels of the dataset's image."""
+def f606w(d, margin=16, column=F606W_COLUMN, flux_factor=1.0):
+    """Positions (dataset coordinates) and magnitudes (a column of the Hubble
+    catalog file, its flux multiplied by flux_factor) of every star of the
+    file within margin pixels of the dataset's image."""
     locs = common.hubble_catalog()[0]
-    mag = np.loadtxt(common._lookup("HUBBLE"), skiprows=3, usecols=(F606W_COLUMN,))
+    mag = np.loadtxt(common._lookup("HUBBLE"), skiprows=3, usecols=(column,))
+    mag = mag - 2.5 * np.log10(flux_factor)
     r0, r1, c0, c1 = d["rect"]
     locs = locs - np.array([r0, c0], dtype=np.float64)
     k = (locs > -margin).all(1) & (locs[:, 0] < r1 - r0 + margin) & (locs[:, 1] < c1 - c0 + margin)  # fmt: skip
@@ -168,6 +172,11 @@ def f606w(d, margin=16):
 def evaluate(o, d, rect, reference="f606w", one_to_one=True, drop_masked=True, pool="open", cut=CUT):  # fmt: skip
     if reference == "f606w":
         rl, rm = f606w(d)
+    elif reference == "v115":
+        # the BLISS notebook (case_studies/spatial_tiling/m2/m2.ipynb): the
+        # file's column 9 with its flux times 1.15; 1114 stars of the earlier
+        # region are then brighter than 22.130
+        rl, rm = f606w(d, column=9, flux_factor=1.15)
     else:
         t = d["truths"]["law"]
         rl = np.asarray(t["locs"], dtype=np.float64)
