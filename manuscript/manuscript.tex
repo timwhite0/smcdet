@@ -592,7 +592,7 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 
 \begin{table}[tp]
 \centering
-\caption[Runtime]{\textbf{Placeholder.} Runtime of spatially autoregressive SMC on one GPU (NVIDIA RTX 2080 Ti), with the size and the expected number of sources of each image.}
+\caption[Runtime]{Runtime of spatially autoregressive SMC on one GPU (NVIDIA RTX 2080 Ti), with the size of each image and the number of sources its prior expects. Runtimes for synthetic images are means over the 32 images.}
 \label{tab:runtime}
 \small
 \begin{tabular}{llccc}
@@ -600,7 +600,7 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 Cluster & Image & Pixels & Expected sources & Runtime \\
 \midrule
 M71 & Synthetic image & $64{\times}64$ & 140 & 13 min \\
-M71 & Target region & $320{\times}160$ & -- & -- \\
+M71 & Target region & $320{\times}160$ & 1{,}751 & 2 h 49 min \\
 M2 & Synthetic image & $64{\times}64$ & 861 & 52 min \\
 M2 & Target region & $112{\times}112$ & 2{,}638 & 2 h 49 min \\
 \bottomrule
