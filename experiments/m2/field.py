@@ -17,6 +17,8 @@ HUBBLE_FILE = "hlsp_acsggct_hst_acs-wfc_ngc7089_r.rdviq.cal.adj.zpt"
 # case study case_studies/spatial_tiling/m2), which results are also scored on.
 TARGET = (630, 742, 298, 410)  # 112 x 112
 EARLIER_REGION = (630, 730, 310, 410)  # 100 x 100
+# the detection map shows the earlier work's region (paper_figures.py maps)
+MAP_REGIONS = (EARLIER_REGION,)
 
 # development windows, outside the target and its gap: one sparser and one
 # denser than the target (catalog stars with V < 24 per square pixel: 0.155

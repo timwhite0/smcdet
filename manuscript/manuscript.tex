@@ -599,10 +599,10 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 \toprule
 Cluster & Image & Pixels & Expected sources & Runtime \\
 \midrule
-M71 & Synthetic image & $64{\times}64$ & -- & -- \\
+M71 & Synthetic image & $64{\times}64$ & 140 & 13 min \\
 M71 & Target region & $320{\times}160$ & -- & -- \\
-M2 & Synthetic image & $64{\times}64$ & -- & -- \\
-M2 & Target region & $112{\times}112$ & -- & -- \\
+M2 & Synthetic image & $64{\times}64$ & 861 & 52 min \\
+M2 & Target region & $112{\times}112$ & 2{,}638 & 2 h 49 min \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -806,36 +806,36 @@ Precision minus recall & -- & -- & -- & -- \\
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{0.6\textwidth}{2.2in}{fig:m2_map}
-\caption[M2: Locations and fluxes of detected stars]{\textbf{Placeholder.} Stars of the Hubble catalog (rings) and the sources of posterior catalogs (dots) in the $112{\times}112$-pixel target region; masked pixels are shaded.}
+\includegraphics[width=\textwidth]{figures/m2_map.png}
+\caption[M2: Locations and fluxes of detected stars]{The $100{\times}100$-pixel region of M2 cataloged by earlier work, inside our target region, shown twice: with the stars of the Hubble catalog (left) and with the sources of 300 posterior catalogs (right, the same markers drawn translucent). Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the Hubble fluxes.}
 \label{fig:m2_map}
 \end{figure}
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{0.55\textwidth}{2.2in}{fig:m2_counts}
-\caption[M2: True versus inferred source counts]{\textbf{Placeholder.} Hubble versus posterior source counts per $8{\times}8$-pixel region.}
+\includegraphics[width=0.55\textwidth]{figures/m2_counts.png}
+\caption[M2: True versus inferred source counts]{Hubble versus posterior source counts per $4{\times}4$-pixel region of the M2 target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (2{,}500) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
 \label{fig:m2_counts}
 \end{figure}
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{0.55\textwidth}{2.2in}{fig:m2_coverage}
-\caption[M2: Calibration of credible intervals]{\textbf{Placeholder.} Empirical versus nominal coverage of central credible intervals for the source count and the total flux of $8{\times}8$-pixel regions.}
+\includegraphics[width=0.55\textwidth]{figures/m2_coverage.png}
+\caption[M2: Calibration of credible intervals]{Empirical versus nominal coverage of central credible intervals for the source count and the total flux of $8{\times}8$-pixel regions of the M2 target.}
 \label{fig:m2_coverage}
 \end{figure}
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{\textwidth}{2.2in}{fig:m2_matching}
-\caption[M2: Precision, recall, and F1 score by binned magnitude]{\textbf{Placeholder.} Precision, recall, and F1 score of the inferred sources by magnitude bin.}
+\includegraphics[width=\textwidth]{figures/m2_matching.png}
+\caption[M2: Precision, recall, and F1 score by binned magnitude]{Precision (left), recall (center), and F1 score (right) of the inferred sources against the Hubble catalog by magnitude bin (mean over posterior catalogs; error bars are two standard errors over $32{\times}32$-pixel blocks of the M2 target).}
 \label{fig:m2_matching}
 \end{figure}
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{0.95\textwidth}{2.2in}{fig:m2_magbins}
-\caption[M2: Total and matched source counts by binned magnitude]{\textbf{Placeholder.} Total and matched source counts by magnitude bin.}
+\includegraphics[width=0.95\textwidth]{figures/m2_magbins.png}
+\caption[M2: Total and matched source counts by binned magnitude]{Total (left) and matched (right) source counts by magnitude bin in the M2 target region: the Hubble catalog against the posterior median and 90\% credible interval.}
 \label{fig:m2_magbins}
 \end{figure}
 
@@ -848,17 +848,17 @@ Precision minus recall & -- & -- & -- & -- \\
 
 \begin{table}[tp]
 \centering
-\caption[M2: Summary of accuracy and calibration]{\textbf{Placeholder.} Accuracy and calibration on the M2 target region and on the two development regions.}
+\caption[M2: Summary of accuracy and calibration]{Accuracy and calibration on the M2 target region and on the two development regions (1: less dense; 2: denser than the target). Coverage is for $8{\times}8$-pixel regions.}
 \label{tab:m2_criteria}
 \small
 \begin{tabular}{lccc}
 \toprule
 Criterion & Target region & Development region 1 & Development region 2 \\
 \midrule
-Count ratio, magnitude 19--23 & -- & -- & -- \\
-90\% coverage, count per region & -- & -- & -- \\
-90\% coverage, flux per region & -- & -- & -- \\
-Precision minus recall & -- & -- & -- \\
+Count ratio, magnitude 19--23 & 1.02 & 1.21 & 1.15 \\
+90\% coverage, count per region & 0.74 & 0.67 & 0.54 \\
+90\% coverage, flux per region & 0.73 & 0.69 & 0.66 \\
+Precision minus recall & $+0.01$ & $-0.05$ & $-0.03$ \\
 \bottomrule
 \end{tabular}
 \end{table}
