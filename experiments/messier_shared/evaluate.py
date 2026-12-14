@@ -757,13 +757,16 @@ MIRROR_MIN = 5.0  # both cells of a mirror pair need this much to be shaded
 
 
 def mirror_difference(c):
-    """For each off-diagonal cell of a confusion matrix, its difference from
-    its mirror cell as a proportion of the smaller of the two (the shading of
-    Regier 2025, figures 7 and 11); nan on the diagonal and where either cell
-    is below MIRROR_MIN. Zero everywhere means the posterior counts and the
-    true counts are exchangeable, as they are under a calibrated posterior."""
+    """For each pair of mirror (transpose) cells of a confusion matrix, the
+    absolute difference of its two entries as a proportion of the smaller,
+    the same value in both cells (the shading of Regier 2025, figures 7 and
+    11: "the difference between each transpose pair's entries as a proportion
+    of the smaller of the two entries in the pair"); nan on the diagonal and
+    where either cell is below MIRROR_MIN. Zero everywhere means the
+    posterior counts and the true counts are exchangeable, as they are under
+    a calibrated posterior."""
     small = torch.minimum(c, c.T)
-    d = (c - c.T) / small.clamp(min=1e-12)
+    d = (c - c.T).abs() / small.clamp(min=1e-12)
     d[small < MIRROR_MIN] = float("nan")
     d.fill_diagonal_(float("nan"))
     return d
@@ -777,15 +780,16 @@ def counts_panel(fig, ax, S, title=True, size=8):
     from matplotlib.colors import LinearSegmentedColormap
 
     c = S[f"conf{size}"]
-    cmap = LinearSegmentedColormap.from_list("mirror", [ACCENT, "#f2f2f2", WARM])
+    cmap = LinearSegmentedColormap.from_list("mirror", ["#eef3f9", ACCENT])
     cmap.set_bad("#ffffff")
-    im = ax.imshow(mirror_difference(c).numpy(), cmap=cmap, vmin=-1, vmax=1, origin="lower")  # fmt: skip
+    shade = mirror_difference(c)
+    im = ax.imshow(shade.numpy(), cmap=cmap, vmin=0, vmax=1, origin="lower")
     n = c.shape[0]
     for i in range(n):
         for j in range(n):
             v = c[i, j].item()
             if v >= 0.5:
-                ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7, color=INK)  # fmt: skip
+                ax.text(j, i, f"{v:.0f}", ha="center", va="center", fontsize=7, color="white" if shade[i, j].item() > 0.6 else INK)  # fmt: skip
     ticks = [str(k) for k in range(n - 1)] + [f"{n - 1}+"]
     ax.set_xticks(range(n), ticks, fontsize=8)
     ax.set_yticks(range(n), ticks, fontsize=8)
@@ -794,8 +798,8 @@ def counts_panel(fig, ax, S, title=True, size=8):
     if title:
         asym = (c - c.T).abs().sum().item() / (2 * c.sum().item())
         ax.set_title(f"source counts per {size}x{size} region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=INK)  # fmt: skip
-    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, extend="both")
-    cb.set_label("difference from mirror cell, relative to the smaller", fontsize=8)
+    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, extend="max")
+    cb.set_label("difference within mirror pair, relative to the smaller", fontsize=8)
     cb.ax.tick_params(labelsize=8)
 
 
