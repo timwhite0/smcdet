@@ -44,6 +44,7 @@ from messier_shared.run import SMC_DEFAULTS  # noqa: E402
 from messier_shared.simulate import flux_kwargs, make_layout  # noqa: E402
 
 from smcdet.checkerboard import run_checkerboard, run_oracle_tiles  # noqa: E402
+from smcdet.tempered_local import LocalTemperedSMC  # noqa: E402
 
 SLOT_DENSITY = 20 / 64  # slots per square pixel (20 per 8x8 tile)
 
@@ -178,6 +179,11 @@ for _s in (64, 80, 96, 112, 128, 144, 160, 176, 192):
 for _s in (80, 128):
     for _t in (8, 16):
         CONFIGS[f"S{_s}H_t{_t}_i4_l4_k50m50"] = dict(_padding(_t, 4, 4, slot_density=_s / 256, history_selection="per_group"), groups=50, per_group=50)  # fmt: skip
+# The same sampler with each move scored on the pixels it changes
+# (smcdet/tempered_local.py: the same kernel, less arithmetic when the PSF
+# patch is smaller than the window).
+for _s in (80, 128):
+    CONFIGS[f"S{_s}H_t16_i4_l8_k50m50_box"] = dict(CONFIGS[f"S{_s}H_t16_i4_l8_k50m50"], local_box=True)  # fmt: skip
 # Twice the cost: twice the MH sweeps per SMC iteration (25 x 100 and 50 x 50)
 # or twice the catalogs (50 x 100)
 for _n in ("S40H_t16_i4_l8", "S40H_t16_i4_l8_k50m50"):
@@ -281,6 +287,7 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
             w_processed=cfg.get("w_processed"), **common,
             # configurations from before the option existed drew at random
             history_selection=cfg.get("history_selection", "random"),
+            smc_class=LocalTemperedSMC if cfg.get("local_box") else None,
         )  # fmt: skip
     torch.cuda.synchronize(dev)
     seconds = time.perf_counter() - start

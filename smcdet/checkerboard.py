@@ -693,6 +693,7 @@ def _run_tile_batch(
     flux_kwargs,
     cond_light,
     smc_kwargs,
+    smc_class=None,
 ):
     """One TemperedSMC run over a batch of tiles, B1 batch elements per tile.
 
@@ -712,6 +713,7 @@ def _run_tile_batch(
         cond_light: None, or a function (tile, origin [1, 2], h, w) ->
             [B1, 1, h, w] light (ADU above background) of the sources the
             tile is conditioned on, for each batch element
+        smc_class: the sampler class (default TemperedSMC)
 
     Returns:
         locs [len(ts) * B1, n, d_max, 2], fluxes [len(ts) * B1, n, d_max]
@@ -792,7 +794,7 @@ def _run_tile_batch(
     _sync()
     start = time.perf_counter()
     setup_seconds = start - setup_start  # windows, priors, fixed light
-    smc = TemperedSMC(prior, pixel_model, [term], n, **smc_kwargs)
+    smc = (smc_class or TemperedSMC)(prior, pixel_model, [term], n, **smc_kwargs)
     locs, fluxes = smc.run()  # [len(ts) * B1, n, d_max]
     _sync()
     diag = dict(
@@ -867,6 +869,7 @@ def run_checkerboard(
     valid=None,
     fixed_light=None,
     history_selection="per_group",
+    smc_class=None,
     **smc_kwargs,
 ):
     """Grouped conditional checkerboard SMC on a grid of tiles.
@@ -904,6 +907,9 @@ def run_checkerboard(
             saturated stars) are excluded from every likelihood
         fixed_light: optional [H, W] light (ADU above background) of known
             sources that are not inferred, added to every window's rate
+        smc_class: the sampler class of each tile batch (default TemperedSMC;
+            smcdet.tempered_local.LocalTemperedSMC has the same kernel and
+            scores each move on the pixels it changes)
 
     Returns:
         locs [K*M, d_global, 2], fluxes [K*M, d_global] in the layout's global
@@ -978,6 +984,7 @@ def run_checkerboard(
                 flux_kwargs,
                 None if first else cond_light,
                 smc_kwargs,
+                smc_class,
             )
             diagnostics.append(dict(stage=f"color{c}", color=c, **diag))
             for q, t in enumerate(ts):
