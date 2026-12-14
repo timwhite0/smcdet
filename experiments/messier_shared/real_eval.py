@@ -38,6 +38,12 @@ def main():
     ap.add_argument("--truth", default="law")
     ap.add_argument("--block", type=int, default=me.BLOCK)
     ap.add_argument("--no-maps", action="store_true")
+    ap.add_argument(
+        "--rect",
+        type=int,
+        nargs=4,
+        help="score inside these frame rows and columns only (r0 r1 c0 c1)",
+    )
     args = ap.parse_args()
     torch.set_num_threads(4)
     os.makedirs(OUT, exist_ok=True)
@@ -46,7 +52,7 @@ def main():
     blocks, seconds = [], []
     for run in args.runs:
         o, d = me.load(run)
-        o = me.with_truth(o, d, args.truth)
+        o = me.with_truth(o, d, args.truth, args.rect)
         b = ev.block_metrics(o, gen, block=args.block)
         blocks += b
         seconds.append(o["seconds"])
@@ -61,7 +67,7 @@ def main():
     print(f"=== {args.name}: {len(blocks)} blocks of {args.block} px (standard errors over blocks)")  # fmt: skip
     ev.report(args.name, S)
     # the same headline criteria as the misspecification study
-    c = me.criteria(me.pooled(args.runs, args.truth))
+    c = me.criteria(me.pooled(args.runs, args.truth, rect=args.rect))
     print("criteria:", me.line(c))
 
 

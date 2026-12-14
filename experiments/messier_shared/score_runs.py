@@ -47,9 +47,22 @@ MAG_LO, MAG_HI = 19.0, 23.0
 KEYS = ("cells", "cov_count", "cov_flux", "est", "true", "em", "et", "tm", "tt", "flux_est", "flux_true")  # fmt: skip
 
 
-def with_truth(o, d, name):
+def within(d, rect):
+    """The dataset's mask with everything outside a frame rectangle masked
+    too, so that scoring is confined to the rectangle (which must lie in the
+    image) while the tile grid stays the run's."""
+    r0, r1, c0, c1 = d["rect"]
+    a0, a1, b0, b1 = rect
+    assert r0 <= a0 < a1 <= r1 and c0 <= b0 < b1 <= c1, (rect, d["rect"])
+    valid = torch.zeros_like(d["valid"].cpu())
+    valid[a0 - r0 : a1 - r0, b0 - c0 : b1 - c0] = True
+    return valid & d["valid"].cpu()
+
+
+def with_truth(o, d, name, rect=None):
     """The run in r nanomaggies with the chosen truth (objects of inference:
-    at least the prior's flux limit, not saturated)."""
+    at least the prior's flux limit, not saturated). With rect (frame rows
+    and columns), scored inside that rectangle only."""
     t = d["truths"][name]
     keep = rd.truth_keep(d, t)
     return dict(
@@ -59,7 +72,7 @@ def with_truth(o, d, name):
         cat=o["cat"].cpu(),
         true_locs=torch.as_tensor(t["locs"][keep], dtype=torch.float32),
         true_fluxes=torch.as_tensor(t["flux"][keep], dtype=torch.float32),
-        valid=d["valid"].cpu(),
+        valid=d["valid"].cpu() if rect is None else within(d, rect),
     )
 
 
@@ -151,14 +164,14 @@ def load(run):
     return o, d
 
 
-def pooled(runs, truth_name, seed=0):
+def pooled(runs, truth_name, seed=0, rect=None):
     """Per-block sums pooled over runs. Runs of the same dataset (sampler
     seeds) are averaged block by block; different datasets are concatenated."""
     gen = torch.Generator().manual_seed(seed)
     by_data = {}
     for r in runs:
         o, d = load(r)
-        by_data.setdefault(o["dataset"], []).append(block_sums(with_truth(o, d, truth_name), gen))  # fmt: skip
+        by_data.setdefault(o["dataset"], []).append(block_sums(with_truth(o, d, truth_name, rect), gen))  # fmt: skip
     parts = [{k: torch.stack([s[k] for s in v]).mean(0) for k in KEYS} for v in by_data.values()]  # fmt: skip
     return {k: torch.cat([p[k] for p in parts]) for k in KEYS}
 

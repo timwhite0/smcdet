@@ -39,6 +39,19 @@ NAME = "new_real_target"
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 
 DEV = ("new_real_dense", "new_real_sparse")
+# the prior the target's must equal (the cluster's TARGET_PRIOR; default M71's)
+PLAN = getattr(
+    cluster.field(),
+    "TARGET_PRIOR",
+    dict(counts_rate=0.0342, flux_lower=0.2512, noise_c=0.0241),
+)
+
+
+def prior_name(name):
+    """The prior of a dataset: a development window's own (data/params_r_<window>.pkl,
+    for a cluster whose prior depends on the region) when there is one."""
+    own = f"params_r_{name[len('new_real_') :]}"
+    return own if os.path.exists(cluster.data(f"{own}.pkl")) else "params_r"
 
 
 def path(name):
@@ -81,7 +94,7 @@ def test_build():
     tmp = "tmp_check_dense"
     assert not os.path.exists(path(tmp))
     try:
-        new = rd.build_new(tmp, rg.DEV_DENSE)
+        new = rd.build_new(tmp, rg.DEV_DENSE, params_name=prior_name("new_real_dense"))
         old = load("new_real_dense")
         new["name"] = old["name"]
         bad = same(old, new)
@@ -134,7 +147,6 @@ def check():
     report(f"shape {shape[0]} x {shape[1]}, a whole number of 16-pixel tiles", tuple(d["image"].shape) == shape and shape[0] % 16 == 0 and shape[1] % 16 == 0)  # fmt: skip
     keys = (
         "world",
-        "params",
         "model",
         "psf_radius",
         "flux_to_r",
@@ -143,8 +155,10 @@ def check():
     )
     for n, e in dev.items():
         report(f"settings equal to {n}", all(d[k] == e[k] for k in keys) and set(d) == set(e) and list(d["params_override"]) == ["background"], ", ".join(f"{k}={d[k]}" for k in keys))  # fmt: skip
+        report(f"prior file of {n} as designed", e["params"] == prior_name(n), e["params"])  # fmt: skip
+    report("prior file of the target", d["params"] == "params_r", d["params"])
     p = load_params(d["params"])
-    report("prior as in the plan", abs(p["counts_rate"] - 0.0342) < 1e-4 and abs(p["flux_lower"] - 0.2512) < 1e-4 and abs(p["noise_c"] - 0.0241) < 1e-4, f"density {p['counts_rate']:.5f}, flux limit {p['flux_lower']:.4f}, noise term {p['noise_c']:.4f}")  # fmt: skip
+    report("prior as in the plan", all(abs(p[k] - v) < 1e-4 for k, v in PLAN.items()), f"density {p['counts_rate']:.5f}, flux limit {p['flux_lower']:.4f}, noise term {p['noise_c']:.4f}")  # fmt: skip
     report("image and fixed light finite", bool(torch.isfinite(d["image"]).all() and torch.isfinite(d["fixed_light"]).all()))  # fmt: skip
     report("masks and fixed light have the image's shape", d["valid"].shape == d["image"].shape == d["fixed_light"].shape and d["valid"].dtype == torch.bool)  # fmt: skip
     # the image is the frame's pixels

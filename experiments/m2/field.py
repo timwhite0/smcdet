@@ -53,4 +53,6 @@ PSF_RADIUS = 8
 # tile, for 54 expected stars per tile in the target (about 95 in its densest
 # tile). The dense window (115 per tile, 180 in its densest) has 208.
 OFFICIAL = "S128H_t16_i4_l8_k50m50"
+# the target's prior, as fitted (fit_prior.py); target_eval.py checks it
+TARGET_PRIOR = dict(counts_rate=0.2103, flux_lower=0.2512, noise_c=0.0329)
 REGION_CONFIG = dict(dense="S208H_t16_i4_l8_k50m50")
