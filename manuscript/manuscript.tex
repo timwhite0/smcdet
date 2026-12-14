@@ -264,7 +264,8 @@ Object detection is a fundamental image analysis task that is relevant to many s
 \vfill
 
 \newpage
-\spacingset{1.8} % DON'T change the spacing!
+% Draft: single-spaced for reading. The journal template requires \spacingset{1.8} here; restore it before submission.
+\spacingset{1} % submission: \spacingset{1.8} (DON'T change the spacing!)
 
 \section{Introduction} \label{smc:introduction}
 
@@ -541,7 +542,7 @@ Fraction of the target region masked & -- & -- \\
 
 \begin{stubnote}
     \item Ground truth: conversion of Hubble magnitudes to SDSS $r$, fitted for each cluster (\autoref{fig:appdx:conversion}); two versions of the conversion; stars the SDSS pipeline flags as saturated.
-    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:psf}).
+    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}).
     \item Prior: source density and flux distribution fitted to the converted Hubble catalog (\autoref{fig:appdx:fluxprior}).
     \item Masked pixels and fixed light: saturated stars and their surroundings are masked; the light of saturated stars and the light beyond each star's PSF patch enter as a known image.
     \item Fitted values for both clusters (\autoref{tab:params}).
@@ -553,13 +554,6 @@ Fraction of the target region masked & -- & -- \\
 \placeholderfig{\textwidth}{2.6in}{fig:pixelmodel}
 \caption[Fitted pixel models]{\textbf{Placeholder.} For each cluster, the fitted point spread function (image and radial profile, including the wings) and the standardized residuals of the SDSS image about the image expected for the Hubble catalog.}
 \label{fig:pixelmodel}
-\end{figure}
-
-\begin{figure}[tp]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:psf}
-\caption[Fitted point spread functions of the two fields]{\textbf{Placeholder.} The fitted point spread functions of M71 and M2: images and radial profiles.}
-\label{fig:psf}
 \end{figure}
 
 \begin{table}[tp]
@@ -593,8 +587,25 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
     \item Settings that differ: 40 source slots per tile and a PSF patch radius of 16 pixels for M71; 128 slots per tile and a patch radius of 8 pixels for M2. In every run the slots were sufficient: no tile's slots were all on in any catalog.
     \item How the settings were chosen (\autoref{smc:samplersettings}). M71: on synthetic images; the particle split, the rule for drawing histories, and the number of sweeps were revised after a first run on the M71 target region, with the fitted model and prior unchanged. M2: the patch radius and the number of slots were chosen on synthetic images and on two development regions before the target region was read, and the target region was run once.
     \item Evaluation criteria, defined once for both clusters: ratio of posterior to true source counts by magnitude; coverage of credible intervals for the count and the total flux of $8{\times}8$-pixel regions; precision, recall, and F1 score of individual detections; for the SDSS images, the treatment of masked pixels and of the uncertainty of the Hubble-to-SDSS conversion.
-    \item Runtime on one GPU (NVIDIA RTX 2080 Ti), for each cluster's $64{\times}64$-pixel synthetic images and target region (M71: about 12.5 minutes and 2.8 hours); set beside the runtimes reported by earlier work on M2.
+    \item Runtime on one GPU (NVIDIA RTX 2080 Ti) for both clusters (\autoref{tab:runtime}); why M2 costs more per pixel (the cost grows with the number of sources); set beside the runtimes reported by earlier work on M2.
 \end{stubnote}
+
+\begin{table}[tp]
+\centering
+\caption[Runtime]{\textbf{Placeholder.} Runtime of spatially autoregressive SMC on one GPU (NVIDIA RTX 2080 Ti), with the size and the expected number of sources of each image.}
+\label{tab:runtime}
+\small
+\begin{tabular}{llccc}
+\toprule
+Cluster & Image & Pixels & Expected sources & Runtime \\
+\midrule
+M71 & Synthetic image & $64{\times}64$ & -- & -- \\
+M71 & Target region & $320{\times}160$ & -- & -- \\
+M2 & Synthetic image & $64{\times}64$ & -- & -- \\
+M2 & Target region & $112{\times}112$ & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 
 \subsection{The M71 Globular Cluster} \label{smc:resultsm71}
@@ -609,7 +620,7 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
     \item Calibration of credible intervals for counts and total flux (\autoref{fig:synth_coverage}); every tile retains at least $K = 50$ distinct draws.
     \item Quality of individual detections by magnitude (\autoref{fig:synth_matching}).
     \item Total and matched sources by magnitude (\autoref{fig:synth_magbins}).
-    \item Additional results: variability across runs (\autoref{smc:additionalresultsform71}); tile size, padding, and image size (\autoref{smc:samplersettings}).
+    \item Additional results: tile size, padding, and number of sweeps (\autoref{smc:samplersettings}).
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -667,7 +678,7 @@ We also report the total number of inferred stars and the number of matched star
     \item Quality of individual detections (\autoref{fig:m71_matching}); total and matched sources by magnitude (\autoref{fig:m71_magbins}).
     \item Summary of the main criteria under both versions of the conversion (\autoref{tab:m71_criteria}).
     \item Posterior predictive check (\autoref{fig:m71_ppc}).
-    \item Additional results: prior predictive check, results by distance from saturated stars, variability across runs (\autoref{smc:additionalresultsform71}).
+    \item Additional results: prior predictive check (\autoref{smc:additionalresultsform71}).
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -928,16 +939,8 @@ The authors have the following conflicts of interest to declare.
 \section{Additional Results for the M71 Globular Cluster} \label{smc:additionalresultsform71}
 
 \begin{stubnote}
-    \item Synthetic images: variability across independent runs of the sampler (\autoref{fig:appdx:synth_seeds}).
-    \item SDSS image: prior predictive check (\autoref{fig:appdx:m71_priorpred}); results by distance from saturated stars (\autoref{fig:appdx:m71_saturated}); variability across runs (\autoref{fig:appdx:m71_seeds}).
+    \item SDSS image: prior predictive check (\autoref{fig:appdx:m71_priorpred}).
 \end{stubnote}
-
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:synth_seeds}
-\caption[M71 synthetic images: Variability across runs]{\textbf{Placeholder.} Variability of the inferred source counts and fluxes across independent runs of the sampler on the same images.}
-\label{fig:appdx:synth_seeds}
-\end{figure}
 
 \begin{figure}[H]
 \centering
@@ -946,36 +949,15 @@ The authors have the following conflicts of interest to declare.
 \label{fig:appdx:m71_priorpred}
 \end{figure}
 
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:m71_saturated}
-\caption[M71: Results by distance from saturated stars]{\textbf{Placeholder.} Accuracy and calibration by distance from the nearest saturated star.}
-\label{fig:appdx:m71_saturated}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:m71_seeds}
-\caption[M71: Variability across runs]{\textbf{Placeholder.} Variability of the inferred source counts and fluxes across independent runs of the sampler on the target region.}
-\label{fig:appdx:m71_seeds}
-\end{figure}
-
 \newpage
 
 \section{Additional Results for the M2 Globular Cluster} \label{smc:additionalresultsform2}
 
 \begin{stubnote}
     \item The two development regions (one nearer the cluster center and denser, one at the target region's distance from the center): accuracy and calibration, as for the target region.
-    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, by distance from the cluster center (\autoref{fig:appdx:m2_excess}), measured outside the target region.
+    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, measured outside the target region, grows toward the cluster center (stated in the text, without a figure).
     \item Prior predictive check (\autoref{fig:appdx:m2_priorpred}).
 \end{stubnote}
-
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:m2_excess}
-\caption[M2: Excess light by distance from the cluster center]{\textbf{Placeholder.} The median difference between the SDSS image and the image expected for the Hubble catalog, by distance from the cluster center, outside the target region.}
-\label{fig:appdx:m2_excess}
-\end{figure}
 
 \begin{figure}[H]
 \centering
@@ -991,9 +973,9 @@ The authors have the following conflicts of interest to declare.
 \begin{stubnote}
     \item Tile size, image padding, and latent padding, on M71's synthetic images (\autoref{fig:appdx:synth_tiling}); image padding and number of sweeps (\autoref{fig:appdx:synth_settings}).
     \item Why these widths: the argument from the conditional independence of distant tiles \citep{regier2025inprep}, with the fraction of a star's light beyond a given radius for each fitted PSF.
-    \item Radius of the PSF patch on M2's synthetic images: runtime, accuracy, and calibration at radii 16, 8, 6, and 4 (\autoref{fig:appdx:m2_radius}); why M71 keeps radius 16.
+    \item Radius of the PSF patch, explained for each cluster in the text (no figure): for M2, radius 8 runs about 1.7 times faster than radius 16 with the same accuracy and calibration on synthetic images; for M71, the wider PSF makes radius 8 less accurate, so it keeps radius 16.
     \item Number of slots per tile: the binomial count prior, its mean and variance against the number of slots, and the choice for each cluster.
-    \item Image size (\autoref{fig:appdx:synth_sizes}) and runtime by image size and source density (\autoref{fig:appdx:synth_runtime}).
+    \item Runtime by source density (\autoref{fig:appdx:synth_runtime}).
 \end{stubnote}
 
 \begin{figure}[H]
@@ -1012,22 +994,8 @@ The authors have the following conflicts of interest to declare.
 
 \begin{figure}[H]
 \centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:m2_radius}
-\caption[M2 synthetic images: Radius of the PSF patch]{\textbf{Placeholder.} Runtime, accuracy, and calibration on M2's synthetic images by the radius of the PSF patch.}
-\label{fig:appdx:m2_radius}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:synth_sizes}
-\caption[Synthetic images: Image size]{\textbf{Placeholder.} Accuracy and calibration for $32{\times}32$-, $64{\times}64$-, and $128{\times}128$-pixel synthetic images.}
-\label{fig:appdx:synth_sizes}
-\end{figure}
-
-\begin{figure}[H]
-\centering
 \placeholderfig{\textwidth}{2.2in}{fig:appdx:synth_runtime}
-\caption[Synthetic images: Runtime]{\textbf{Placeholder.} Runtime by image size and source density.}
+\caption[Synthetic images: Runtime]{\textbf{Placeholder.} Runtime by source density.}
 \label{fig:appdx:synth_runtime}
 \end{figure}
 
@@ -1038,6 +1006,13 @@ The authors have the following conflicts of interest to declare.
 \begin{stubnote}
     \item Details of the flux prior, the Hubble-to-SDSS conversion, and the fit of the pixel model.
 \end{stubnote}
+
+\begin{figure}[H]
+\centering
+\placeholderfig{\textwidth}{2.2in}{fig:appdx:psf}
+\caption[Fitted point spread functions of the two fields]{\textbf{Placeholder.} The fitted point spread functions of M71 and M2: images and radial profiles.}
+\label{fig:appdx:psf}
+\end{figure}
 
 \begin{figure}[H]
 \centering
