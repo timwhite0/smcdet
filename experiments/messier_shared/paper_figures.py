@@ -2,16 +2,16 @@
 """Manuscript figures under the final model that the scoring scripts do not
 draw: detection maps without titles and the appendix figures.
 
-    paper_figures.py main        synth_* and <cluster>_* (counts, coverage, matching,
+    paper_figures.py main        <cluster>_synth_* and <cluster>_target_* (counts, coverage, matching,
                                  magbins), redrawn by the scoring scripts
-    paper_figures.py maps        synth_map.png, <cluster>_map.png
-    paper_figures.py settings    appdx_synth_settings.png (image padding and
+    paper_figures.py maps        <cluster>_synth_map.png, <cluster>_target_map.png
+    paper_figures.py settings    <cluster>_appdx_settings.png (image padding and
                                  sweeps at the final particle split)
-    paper_figures.py tiling      appdx_synth_tiling.png (the padding study)
-    paper_figures.py priorpred   appdx_<cluster>_priorpred.png (target against images
+    paper_figures.py tiling      <cluster>_appdx_tiling.png (the padding study)
+    paper_figures.py priorpred   <cluster>_appdx_priorpred.png (target against images
                                  simulated from the fitted model and prior)
-    paper_figures.py fluxprior   appdx_fluxprior.png
-    paper_figures.py conversion PKL   appdx_conversion.png, from the stars of the
+    paper_figures.py fluxprior   <cluster>_appdx_fluxprior.png
+    paper_figures.py conversion PKL   <cluster>_appdx_conversion.png, from the stars of the
                                  colour-law fit (fit_pixel_model.py's selection,
                                  saved by a rerun of that fit:
                                  results/analysis/colour_law_stars.pkl)
@@ -133,15 +133,14 @@ def detection_map(run, path, rects=None, num_catalogs=300, width=11.0):
 
 
 def maps(synthetic_image=0):
-    """synth_map.png (M71; <cluster>synth_map.png otherwise) and
-    <cluster>_map.png. The target's map shows the cluster's MAP_REGIONS
+    """<cluster>_synth_map.png and <cluster>_target_map.png. The target's map shows the cluster's MAP_REGIONS
     (frame rows and columns of unmasked parts of the target), if it sets them."""
     field = cluster.field()
     r0, _, c0, _ = cluster.target()
     regions = getattr(field, "MAP_REGIONS", None)
     rects = None if regions is None else [(a - r0, b - r0, c - c0, e - c0) for a, b, c, e in regions]  # fmt: skip
-    synth = "synth_map" if TAG == "m71" else f"{TAG}synth_map"
-    for run, name, rr in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", synth, None), (f"new_real_target_{CONFIG}_s0", f"{TAG}_map", rects)):  # fmt: skip
+    synth = f"{TAG}_synth_map"
+    for run, name, rr in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", synth, None), (f"new_real_target_{CONFIG}_s0", f"{TAG}_target_map", rects)):  # fmt: skip
         if not os.path.exists(cluster.results("runs", run + ".pt")):
             print("no run yet for", name)
             continue
@@ -152,14 +151,14 @@ def maps(synthetic_image=0):
 def tiling():
     from messier_shared import padding_study as ps
 
-    ps.table(figure=True, paper=os.path.join(FIGS, "appdx_synth_tiling.png"))
+    ps.table(figure=True, paper=os.path.join(FIGS, f"{TAG}_appdx_tiling.png"))
 
 
 def settings():
     from messier_shared import padding_study as ps
 
     ps.use("settings")
-    ps.table(figure=True, paper=os.path.join(FIGS, "appdx_synth_settings.png"))
+    ps.table(figure=True, paper=os.path.join(FIGS, f"{TAG}_appdx_settings.png"))
 
 
 def main_figures():
@@ -175,9 +174,11 @@ def main_figures():
     tag = "target_official"
     subprocess.run([sys.executable, os.path.join(SHARED, "real_eval.py"), f"new_real_target_{CONFIG}_s0", "--name", f"{tag}_law", "--truth", "law", "--no-maps"], check=True)  # fmt: skip
     for kind in ("counts", "coverage", "matching", "magbins"):
-        shutil.copyfile(os.path.join(HERE, "results", "figures", "final_syn", f"ms_{CONFIG}_{kind}.png"), os.path.join(FIGS, f"synth_{kind}.png"))  # fmt: skip
-        shutil.copyfile(os.path.join(HERE, "results", "figures", "real", f"ms_{tag}_law_{kind}.png"), os.path.join(FIGS, f"{TAG}_{kind}.png"))  # fmt: skip
-    print(f"wrote synth_* and {TAG}_* (counts, coverage, matching, magbins)")
+        shutil.copyfile(os.path.join(HERE, "results", "figures", "final_syn", f"ms_{CONFIG}_{kind}.png"), os.path.join(FIGS, f"{TAG}_synth_{kind}.png"))  # fmt: skip
+        shutil.copyfile(os.path.join(HERE, "results", "figures", "real", f"ms_{tag}_law_{kind}.png"), os.path.join(FIGS, f"{TAG}_target_{kind}.png"))  # fmt: skip
+    print(
+        f"wrote {TAG}_synth_* and {TAG}_target_* (counts, coverage, matching, magbins)"
+    )
 
 
 def tiles(x):
@@ -238,7 +239,7 @@ def priorpred(num=20, seed=500):
                residual_rms=dict(target=float(np.sqrt((real["z"] ** 2).mean())), simulated=float(np.sqrt((sim["z"] ** 2).mean()))),
                residual_gt3=dict(target=float((np.abs(real["z"]) > 3).mean()), simulated=float((np.abs(sim["z"]) > 3).mean())))  # fmt: skip
     print(json.dumps(rep, indent=1))
-    with open(os.path.join(FIGS, f"appdx_{TAG}_priorpred.json"), "w") as f:
+    with open(os.path.join(FIGS, f"{TAG}_appdx_priorpred.json"), "w") as f:
         json.dump(rep, f, indent=1)
 
     fig, axes = plt.subplots(2, 3, figsize=(13, 7.2))
@@ -276,8 +277,8 @@ def priorpred(num=20, seed=500):
     ax.legend(frameon=False, fontsize=8, loc="lower center")
     style(ax)
     fig.tight_layout()
-    fig.savefig(os.path.join(FIGS, f"appdx_{TAG}_priorpred.png"), dpi=130)
-    print(f"wrote appdx_{TAG}_priorpred")
+    fig.savefig(os.path.join(FIGS, f"{TAG}_appdx_priorpred.png"), dpi=130)
+    print(f"wrote {TAG}_appdx_priorpred")
 
 
 def fluxprior():
@@ -325,9 +326,9 @@ def fluxprior():
     ax.legend(frameon=False, fontsize=9, loc="upper left")
     style(ax)
     fig.tight_layout()
-    fig.savefig(os.path.join(FIGS, "appdx_fluxprior.png"), dpi=130)
+    fig.savefig(os.path.join(FIGS, f"{TAG}_appdx_fluxprior.png"), dpi=130)
     print(
-        f"wrote appdx_fluxprior (break at {p['flux_break']:.1f} nmgy, magnitude {brk:.2f})"
+        f"wrote {TAG}_appdx_fluxprior (break at {p['flux_break']:.1f} nmgy, magnitude {brk:.2f})"
     )
 
 
@@ -365,9 +366,9 @@ def conversion(pkl):
     )
     style(ax)
     fig.tight_layout()
-    fig.savefig(os.path.join(FIGS, "appdx_conversion.png"), dpi=130)
+    fig.savefig(os.path.join(FIGS, f"{TAG}_appdx_conversion.png"), dpi=130)
     out = int(((res < -0.5) | (res > 0.5)).sum())
-    print(f"wrote appdx_conversion: {len(dm)} stars, r - V = {L['intercept']:.4f} + {L['slope']:.4f} (V - I); {out} residuals beyond the plotted range")  # fmt: skip
+    print(f"wrote {TAG}_appdx_conversion: {len(dm)} stars, r - V = {L['intercept']:.4f} + {L['slope']:.4f} (V - I); {out} residuals beyond the plotted range")  # fmt: skip
 
 
 def main():
