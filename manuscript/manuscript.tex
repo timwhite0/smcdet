@@ -975,7 +975,6 @@ The authors have the following conflicts of interest to declare.
     \item Why these widths: the argument from the conditional independence of distant tiles \citep{regier2025inprep}, with the fraction of a star's light beyond a given radius for each fitted PSF.
     \item Radius of the PSF patch, explained for each cluster in the text (no figure): for M2, radius 8 runs about 1.7 times faster than radius 16 with the same accuracy and calibration on synthetic images; for M71, the wider PSF makes radius 8 less accurate, so it keeps radius 16.
     \item Number of slots per tile: the binomial count prior, its mean and variance against the number of slots, and the choice for each cluster.
-    \item Runtime by source density (\autoref{fig:appdx:synth_runtime}).
 \end{stubnote}
 
 \begin{figure}[H]
@@ -990,13 +989,6 @@ The authors have the following conflicts of interest to declare.
 \includegraphics[width=\textwidth]{figures/appdx_synth_settings.png}
 \caption[Synthetic images: Image padding and number of sweeps]{Accuracy and calibration with and without image padding and with 10 and 20 Metropolis--Hastings sweeps per tempering step, on the 32 synthetic $64{\times}64$-pixel images, at the final settings otherwise ($16{\times}16$-pixel tiles, latent padding 8, $K = M = 50$). Error bars are two standard errors over images; dashed lines mark the value under exact calibration. The results of \autoref{smc:results} use image padding 4 with 10 sweeps.}
 \label{fig:appdx:synth_settings}
-\end{figure}
-
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:synth_runtime}
-\caption[Synthetic images: Runtime]{\textbf{Placeholder.} Runtime by source density.}
-\label{fig:appdx:synth_runtime}
 \end{figure}
 
 \newpage
