@@ -27,10 +27,12 @@ OUT = os.path.join(HERE, "results", "runs")
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("names", nargs="+")
-    ap.add_argument("--config", default=study.OFFICIAL)
+    ap.add_argument("--config", help="default: the cluster's official configuration")
     ap.add_argument("--gpu", type=int, required=True)
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
+    if args.config is None:
+        args.config = study.OFFICIAL
     torch.set_default_device(f"cuda:{args.gpu}")
     dev = torch.get_default_device()
     os.makedirs(OUT, exist_ok=True)

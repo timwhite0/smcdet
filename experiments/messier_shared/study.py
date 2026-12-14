@@ -172,6 +172,12 @@ for _k, _m in ((50, 50), (100, 25)):
 # fields (M2): the sampler's settings are the same
 for _s in (64, 80, 96, 112, 128, 144, 160, 176, 192):
     CONFIGS[f"S{_s}H_t16_i4_l8_k50m50"] = dict(CONFIGS["S40H_t16_i4_l8_k50m50"], slot_density=_s / 256)  # fmt: skip
+# Tile-size comparison at M2's density (80 or 128 slots per 16 x 16, so 20
+# or 32 per 8 x 8): 8-pixel tiles with image and latent padding 4, and
+# 16-pixel tiles with the same paddings, to tell tile size from latent padding
+for _s in (80, 128):
+    for _t in (8, 16):
+        CONFIGS[f"S{_s}H_t{_t}_i4_l4_k50m50"] = dict(_padding(_t, 4, 4, slot_density=_s / 256, history_selection="per_group"), groups=50, per_group=50)  # fmt: skip
 # Twice the cost: twice the MH sweeps per SMC iteration (25 x 100 and 50 x 50)
 # or twice the catalogs (50 x 100)
 for _n in ("S40H_t16_i4_l8", "S40H_t16_i4_l8_k50m50"):
