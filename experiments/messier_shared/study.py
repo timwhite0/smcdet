@@ -208,6 +208,11 @@ CONFIGS["S40H_t16_i4_l8_k25m250"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=25, p
 # the same splits at M2's slot density
 for _k in (10, 25):
     CONFIGS[f"S128H_t16_i4_l8_k{_k}m250"] = dict(CONFIGS["S128H_t16_i4_l8_k50m50"], groups=_k, per_group=250)  # fmt: skip
+# A Poisson count prior in place of independent slots (smcdet/cells.py):
+# the same slots, the number of sources in a cell Poisson
+for _s in (40, 128):
+    for _split in ("k50m50", "k10m250", "k25m250"):
+        CONFIGS[f"S{_s}H_t16_i4_l8_{_split}_pois"] = dict(CONFIGS[f"S{_s}H_t16_i4_l8_{_split}"], count_prior="poisson")  # fmt: skip
 # 50 x 50 with 20 sweeps and no image padding (half the cost of image padding 4)
 CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
     _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),
@@ -282,6 +287,9 @@ def run_one(cfg, params, d, index, seed, dev, tiles_per_batch=None):
     # configuration sets it (the padding study sets it equal to r)
     edge = {"pad": cfg["latent_pad"]} if "latent_pad" in cfg else {}
     density = cfg.get("slot_density", SLOT_DENSITY)  # slots per square pixel
+    # the count prior of the slots: independent (binomial) unless the
+    # configuration says "poisson" (smcdet/cells.py)
+    edge["count_prior"] = cfg.get("count_prior", "binomial")
     layout = make_layout(params, H, W, tile, round(density * tile * tile), **edge)
     pm = make_pixel_model({**params, "psf_radius": d["psf_radius"]})
     smc = dict(SMC_DEFAULTS, **cfg["smc"])

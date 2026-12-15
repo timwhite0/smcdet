@@ -35,14 +35,16 @@ from smcdet.cells import TileLayout  # noqa: E402
 from smcdet.prior import CellPrior  # noqa: E402
 
 
-def make_layout(params, height, width, tile, slots, pad=LATENT_PAD):
-    """pad: latent padding beyond the image edge (sources modelled out there)."""
+def make_layout(params, height, width, tile, slots, pad=LATENT_PAD, count_prior="binomial"):  # fmt: skip
+    """pad: latent padding beyond the image edge (sources modelled out there).
+    count_prior: "binomial" (independent slots) or "poisson" (smcdet/cells.py)."""
     return TileLayout(
         tile_dim=tile,
         pad=pad,
         slots_per_core=slots,
         region_shape=(height, width),
         on_rate=params["counts_rate"],
+        count_prior=count_prior,
     )
 
 
@@ -61,9 +63,8 @@ def simulate(params, layout, num, seed, psf_radius):
     pm = make_pixel_model({**params, "psf_radius": psf_radius})
     g = layout.global_slots()
     low, high = g.low_high()
-    prior = CellPrior(
-        low[None], high[None], **flux_kwargs(params), on_prob=g.on_prob()[None]
-    )
+    count = {k: v[None] for k, v in g.prior_kwargs().items()}
+    prior = CellPrior(low[None], high[None], **flux_kwargs(params), **count)
     gen_state = torch.random.get_rng_state()
     torch.manual_seed(seed)
     locs, fluxes = prior.sample(num)  # [1, num, d, ...]

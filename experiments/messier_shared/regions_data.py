@@ -564,6 +564,7 @@ def build_synthetic(
     slot_density=None,
     latent_pad=None,
     psf_radius=None,
+    count_prior="binomial",
 ):
     """A synthetic image from the new model and its prior (no
     misspecification, except what the preparation itself introduces): the
@@ -577,7 +578,10 @@ def build_synthetic(
     psf_radius: the sampler's patch radius, if shorter than the fitted
     model's (default: the cluster's PSF_RADIUS, if it sets one); the image is
     the same, and the light between the two radii moves from the sampler's
-    sources to the fixed light."""
+    sources to the fixed light.
+    count_prior: the slot prior's count distribution, "binomial" or "poisson"
+    (smcdet/cells.py); with "poisson" the sources of the region, its ring and
+    the surroundings are one Poisson field (up to the slots' truncation)."""
     if psf_radius is None:
         psf_radius = patch_radius()
     from messier_shared.simulate import flux_kwargs, make_layout
@@ -590,12 +594,11 @@ def build_synthetic(
     H, W = shape
     density = SLOT_DENSITY if slot_density is None else slot_density
     P = common.LATENT_PAD if latent_pad is None else latent_pad
-    layout = make_layout(params, H, W, tile, round(density * tile * tile), pad=P)
+    layout = make_layout(params, H, W, tile, round(density * tile * tile), pad=P, count_prior=count_prior)  # fmt: skip
     g = layout.global_slots()
     low, high = g.low_high()
-    prior = CellPrior(
-        low[None], high[None], **flux_kwargs(params), on_prob=g.on_prob()[None]
-    )
+    count = {k: v[None] for k, v in g.prior_kwargs().items()}
+    prior = CellPrior(low[None], high[None], **flux_kwargs(params), **count)
     state = torch.random.get_rng_state()
     torch.manual_seed(seed)
     locs, fluxes = prior.sample(1)
@@ -619,7 +622,7 @@ def build_synthetic(
     d = dict(name=name, rect=None, world="synthetic", seed=seed, params=params_name, model="new",
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
              fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=psf_radius or model["psf_radius"],
-             truths=dict(law=dict(locs=tl, flux=tf, V=np.full(len(tf), np.nan))), flux_to_r=1.0, slot_density=density, latent_pad=P,
+             truths=dict(law=dict(locs=tl, flux=tf, V=np.full(len(tf), np.nan))), flux_to_r=1.0, slot_density=density, latent_pad=P, count_prior=count_prior,
              flux_lower_r=float(params["flux_lower"]), params_override=dict(background=lv), sat_rule="mask", prep=info)  # fmt: skip
     if save:
         _save(d, name)
