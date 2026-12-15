@@ -569,6 +569,8 @@ def run_grouped_checkerboard(
     from smcdet.prior import CellPrior
     from smcdet.tempered import PixelTerm, TemperedSMC, crop
 
+    if getattr(layout, "count_prior", "binomial") == "poisson":
+        raise ValueError("a Poisson count prior needs run_checkerboard")
     if w_processed is None:
         w_processed = r
     K, M = num_groups, particles_per_group
@@ -740,17 +742,25 @@ def _run_tile_batch(
         [],
         [],
     )
+    cells = []  # per tile: each slot's cell (Poisson count prior only)
     need_base = cond_light is not None or fixed_light is not None
     for t in ts:
         s = spec[t]
-        lo, hi = (s["own"] + s["pads"]).low_high()
+        slots = s["own"] + s["pads"]
+        lo, hi = slots.low_high()
         extra = d_max - lo.shape[0]
         lo = torch.cat([lo, torch.full((extra, 2), DUMMY_CELL)])
         hi = torch.cat([hi, torch.full((extra, 2), DUMMY_CELL + 1.0)])
-        on = (s["own"] + s["pads"]).on_prob()
+        count = slots.prior_kwargs()
+        on = count["on_prob"]
         if on is not None:
             # dummy slots are never on
             ons.append(torch.cat([on, torch.zeros(extra)])[None].expand(B1, -1))
+        if "cell_index" in count:
+            # dummy slots are a cell of their own, with mean 0
+            cell = count["cell_index"]
+            dummy = torch.full((extra,), len(slots.rects), dtype=torch.long)
+            cells.append(torch.cat([cell, dummy])[None].expand(B1, -1))
         lows.append(lo[None].expand(B1, -1, -1))
         highs.append(hi[None].expand(B1, -1, -1))
         th = s["win"].h1 - s["win"].h0
@@ -781,6 +791,7 @@ def _run_tile_batch(
         torch.cat(highs),
         **flux_kwargs,
         on_prob=torch.cat(ons) if ons else None,
+        cell_index=torch.cat(cells) if cells else None,
     )
     term = PixelTerm(
         image=torch.cat(images),

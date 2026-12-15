@@ -405,6 +405,9 @@ class TemperedSMC(object):
                 "a spike-and-slab prior needs prior_proposal_prob > 0: random "
                 "walks never turn an off slot on"
             )
+        # a Poisson count prior: switching a slot adds a term that depends on
+        # the number of slots on in its cell (see _switch_term)
+        self._poisson = getattr(prior, "count_prior", None) == "poisson"
         if rw_scale not in (None, "fisher"):
             raise ValueError("rw_scale must be None or 'fisher'")
         if rw_scale == "fisher" and flux_proposal != "log":
@@ -662,11 +665,40 @@ class TemperedSMC(object):
             # independence proposal from the slot's prior (spike-and-slab if
             # the prior has on-probabilities): prior/proposal cancel
             use_prior = torch.rand(self.B, self.N, self.d) < self.prior_proposal_prob
-            lp_prior, fp_prior = self.prior.sample(self.N)
+            # every slot from its marginal (the prior itself, unless the
+            # count prior is Poisson)
+            draw = getattr(self.prior, "sample_proposal", self.prior.sample)
+            lp_prior, fp_prior = draw(self.N)
             lp = torch.where(use_prior[..., None], lp_prior, lp)
             fp = torch.where(use_prior, fp_prior, fp)
             log_ratio = torch.where(use_prior, torch.zeros_like(log_ratio), log_ratio)
         return lp, fp, log_ratio, use_prior
+
+    # A Poisson count prior (smcdet.prior.CellPrior with cell_index). Slots
+    # are proposed from their marginal, on with probability q = lam / S, as
+    # for independent slots; but the prior odds of switching a slot on when n
+    # slots of its cell are on are lam / (S - n), not q / (1 - q), so a move
+    # that switches a slot has the extra factor CellPrior.switch_log_ratio.
+    # Moves that leave a slot on, or off, have none. Each particle updates one
+    # slot at a time, so the counts are those of the current state.
+
+    def _cell_counts(self):
+        """Slots on per cell, [B, N, C], at the start of a sweep (None unless
+        the count prior is Poisson)."""
+        return self.prior.cell_counts(self.fluxes) if self._poisson else None
+
+    def _switch_term(self, counts, b, n, j, old_f, new_f):
+        """Log MH factor of the count prior for the moves (b, n, j): [pairs]."""
+        was, now = old_f > 0, new_f > 0
+        c = self.prior.cell_index[b, j]
+        term = self.prior.switch_log_ratio(b, j, counts[b, n, c], now)
+        return torch.where(was != now, term, torch.zeros_like(term)).to(old_f.dtype)
+
+    def _switch_update(self, counts, b, n, j, old_f, new_f, accept):
+        """Update the counts for the accepted moves (one per particle)."""
+        c = self.prior.cell_index[b, j]
+        change = (new_f > 0).double() - (old_f > 0).double()
+        counts[b, n, c] = counts[b, n, c] + torch.where(accept, change, 0.0)
 
     def _sweep(self):
         """One MH sweep: update every slot of every particle once, in slot
@@ -683,6 +715,7 @@ class TemperedSMC(object):
         """
         t0 = self._tick()
         lp, fp, lr0, use_prior = self._propose_sweep()
+        counts = self._cell_counts()
         need = (self.fluxes > 0) | (fp > 0)  # [B, N, d]: the light may change
         free = ~need
         if self.profile:
@@ -741,6 +774,10 @@ class TemperedSMC(object):
                 p1 = ends[step] - start
                 b, n, j = bb[p0:p1], nn[p0:p1], jj[p0:p1]
                 log_ratio = lr[p0:p1]
+                if counts is not None:
+                    log_ratio = log_ratio + self._switch_term(
+                        counts, b, n, j, old_f[p0:p1], new_f[p0:p1]
+                    )
                 new_rates, new_lls = [], []
                 for q, t in enumerate(self.terms):
                     rate_old = self.rates[q][b, n]
@@ -770,6 +807,10 @@ class TemperedSMC(object):
                     accept[:, None], new_l[p0:p1], old_l[p0:p1]
                 )
                 self.fluxes[b, n, j] = torch.where(accept, new_f[p0:p1], old_f[p0:p1])
+                if counts is not None:
+                    self._switch_update(
+                        counts, b, n, j, old_f[p0:p1], new_f[p0:p1], accept
+                    )
                 for q in range(len(self.terms)):
                     r, rate_old = new_rates[q]
                     nll, ll_old = new_lls[q]
@@ -869,7 +910,8 @@ def run_reference(image, layout, pixel_model, flux_kwargs, num_particles, **smc_
     Args:
         image: [H, W] pixels of the region (layout.region_shape)
         flux_kwargs: flux_alpha, flux_lower, flux_upper for CellPrior (the
-            slots are spike-and-slab if the layout has an on_rate)
+            slots are spike-and-slab if the layout has an on_rate, with the
+            layout's count prior)
 
     Returns:
         locs [N, d, 2], fluxes [N, d], and the TemperedSMC object
@@ -878,10 +920,8 @@ def run_reference(image, layout, pixel_model, flux_kwargs, num_particles, **smc_
 
     slots = layout.global_slots()
     low, high = slots.low_high()
-    on = slots.on_prob()
-    prior = CellPrior(
-        low[None], high[None], **flux_kwargs, on_prob=None if on is None else on[None]
-    )
+    count = {k: None if v is None else v[None] for k, v in slots.prior_kwargs().items()}
+    prior = CellPrior(low[None], high[None], **flux_kwargs, **count)
     rect = layout.image_rect
     term = PixelTerm(
         image=crop(image, rect)[None],

@@ -103,6 +103,8 @@ def _split(batch):
 def run_leaves(image, layout, pixel_model, flux_kwargs, num_particles, smc_kwargs):
     """One tempered SMC per tile, batched over tiles with the same slot
     structure. Returns ({tile: single-node NodeBatch}, [diagnostics])."""
+    if getattr(layout, "count_prior", "binomial") == "poisson":
+        raise ValueError("DC-SMC does not support a Poisson count prior")
     slots = {t: layout.own_slots(t) + layout.pad_slots(t) for t in layout.tiles}
     groups = {}
     for t in layout.tiles:

@@ -20,6 +20,15 @@ S = ceil(A * slots_per_core / tile_dim**2) slots, each "on" (a source) with
 probability q = on_rate * A / S and otherwise of flux exactly 0, so the number
 of sources in the cell is Binomial(S, q) with mean on_rate * A.
 
+With ``count_prior="poisson"`` (and an ``on_rate``) the number of sources in a
+cell is instead Poisson(on_rate * A), truncated at the cell's S slots, and
+given the number every set of that many slots is equally likely to be the one
+that is on. Cells are independent, so up to the truncation the sources are a
+Poisson process of intensity ``on_rate`` on the latent region, whatever the
+partition into cells (``Slots.truncation`` gives the probability lost to it).
+The slots and their cells are the same as for the binomial prior; see
+``smcdet.prior.CellPrior`` for the distribution.
+
 Samplers that work on one tile at a time may add *padding* slots: extra slots
 covering parts of other tiles' blocks within ``pad`` pixels of the tile's core.
 Padding slots are auxiliary (they explain light from sources that the tile does
@@ -71,6 +80,9 @@ class Slots:
         blocks: tile index (i, j) of the block each cell lies in
         on_probs: per-cell probability that a slot is on (spike-and-slab
             prior), or None if every slot is a source
+        count_prior: "binomial" (slots are on independently) or "poisson"
+            (the number of slots that are on in a cell is Poisson with mean
+            counts x on_probs, truncated at counts)
     """
 
     rects: tuple
@@ -78,6 +90,7 @@ class Slots:
     kinds: tuple
     blocks: tuple
     on_probs: tuple = None
+    count_prior: str = "binomial"
 
     @property
     def num_slots(self):
@@ -98,10 +111,54 @@ class Slots:
         return out
 
     def on_prob(self):
-        """Per-slot on-probabilities as a [d] float tensor, or None."""
+        """Per-slot on-probabilities as a [d] float tensor, or None.
+
+        Not available for a Poisson count prior, whose slots are not
+        independent: build the prior from ``prior_kwargs`` instead.
+        """
+        if self.count_prior == "poisson":
+            raise ValueError(
+                "the slots of a Poisson count prior are not independent: "
+                "use Slots.prior_kwargs() to build the CellPrior"
+            )
+        return self._on_prob()
+
+    def _on_prob(self):
         if self.on_probs is None:
             return None
         return torch.tensor(self.per_slot("on_probs")).float()
+
+    def cell_index(self):
+        """The index of each slot's cell (its position in ``rects``): [d] long."""
+        out = []
+        for c, n in enumerate(self.counts):
+            out += [c] * n
+        return torch.tensor(out, dtype=torch.long)
+
+    def prior_kwargs(self):
+        """The count-prior arguments of ``smcdet.prior.CellPrior`` for these
+        slots, unbatched: ``on_prob`` [d] (None if every slot is a source) and,
+        for a Poisson count prior, ``cell_index`` [d]."""
+        out = dict(on_prob=self._on_prob())
+        if self.count_prior == "poisson":
+            out["cell_index"] = self.cell_index()
+        return out
+
+    def truncation(self):
+        """Per cell, the probability that a Poisson count with the cell's mean
+        (counts x on_probs) exceeds its number of slots: a tuple of floats."""
+        if self.on_probs is None:
+            raise ValueError("slots without on-probabilities have no count prior")
+        out = []
+        for n, q in zip(self.counts, self.on_probs):
+            lam = torch.tensor(n * q, dtype=torch.float64)
+            if lam <= 0:
+                out.append(0.0)
+                continue
+            # P(N > n) = P(n + 1, lam), the regularized lower incomplete gamma
+            k = torch.tensor(n + 1.0, dtype=torch.float64)
+            out.append(float(torch.special.gammainc(k, lam)))
+        return tuple(out)
 
     def __add__(self, other):
         if not self.rects:
@@ -110,12 +167,15 @@ class Slots:
             return self
         if (self.on_probs is None) != (other.on_probs is None):
             raise ValueError("cannot combine spike-and-slab and plain slots")
+        if self.count_prior != other.count_prior:
+            raise ValueError("cannot combine slots with different count priors")
         return Slots(
             self.rects + other.rects,
             self.counts + other.counts,
             self.kinds + other.kinds,
             self.blocks + other.blocks,
             None if self.on_probs is None else self.on_probs + other.on_probs,
+            self.count_prior,
         )
 
 
@@ -128,6 +188,7 @@ class TileLayout:
         slots_per_core=8,
         region_shape=None,
         on_rate=None,
+        count_prior="binomial",
     ):
         H, W = region_shape if region_shape is not None else (region_dim, region_dim)
         if H % tile_dim != 0 or W % tile_dim != 0:
@@ -144,6 +205,15 @@ class TileLayout:
         self.on_rate = on_rate
         if on_rate is not None and on_rate > self.density:
             raise ValueError("on_rate exceeds the slot density (q > 1)")
+        if count_prior not in ("binomial", "poisson"):
+            raise ValueError("count_prior must be 'binomial' or 'poisson'")
+        if count_prior == "poisson":
+            if on_rate is None:
+                raise ValueError("a Poisson count prior needs an on_rate")
+            if on_rate >= self.density:
+                # a cell's mean must be below its number of slots
+                raise ValueError("on_rate must be below the slot density")
+        self.count_prior = count_prior
         self.tiles = [(i, j) for i in range(self.nh) for j in range(self.nw)]
 
     def _num_slots(self, rect):
@@ -206,6 +276,7 @@ class TileLayout:
             ("own",) * len(cells),
             (tile,) * len(cells),
             self._on_probs(cells, counts),
+            self.count_prior,
         )
 
     def neighbors(self, tile):
@@ -239,11 +310,14 @@ class TileLayout:
             ("pad",) * len(rects),
             tuple(blocks),
             self._on_probs(rects, counts),
+            self.count_prior,
         )
 
     def global_slots(self):
         """All own slots of all tiles, in tile order (row-major)."""
-        out = Slots((), (), (), (), None if self.on_rate is None else ())
+        out = Slots(
+            (), (), (), (), None if self.on_rate is None else (), self.count_prior
+        )
         for t in self.tiles:
             out = out + self.own_slots(t)
         return out
@@ -323,6 +397,7 @@ class TileLayout:
             ("pad",) * len(rects),
             tuple(blocks),
             self._on_probs(rects, counts),
+            self.count_prior,
         )
 
     def window_mask(self, window):

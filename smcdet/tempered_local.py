@@ -10,7 +10,8 @@ acceptance probabilities (up to floating-point rounding in the sum of the
 log-likelihood difference). It pays off when the patch is much smaller than
 the window.
 
-smcdet/tempered.py is not changed by this module.
+The factor of a Poisson count prior for moves that switch a slot is
+TemperedSMC's (_switch_term), applied here in the same place.
 """
 
 import math
@@ -74,6 +75,7 @@ class LocalTemperedSMC(TemperedSMC):
             return super()._sweep()
         t0 = self._tick()
         lp, fp, lr0, use_prior = self._propose_sweep()
+        counts = self._cell_counts()
         need = (self.fluxes > 0) | (fp > 0)  # [B, N, d]: the light may change
         free = ~need
         if self.profile:
@@ -180,6 +182,10 @@ class LocalTemperedSMC(TemperedSMC):
                     of_piece = pp[q0:q1] - p0
                     diff = torch.zeros(p1 - p0).index_add_(0, of_piece, dp)
                 log_ratio = lr[p0:p1] + coef[b] * diff
+                if counts is not None:
+                    log_ratio = log_ratio + self._switch_term(
+                        counts, b, n, j, old_f[p0:p1], new_f[p0:p1]
+                    )
                 t0 = self._tock("loglik", t0)
 
                 accept = torch.rand_like(log_ratio).log() < log_ratio  # [S]
@@ -194,6 +200,10 @@ class LocalTemperedSMC(TemperedSMC):
                     accept[:, None], new_l[p0:p1], old_l[p0:p1]
                 )
                 self.fluxes[b, n, j] = torch.where(accept, new_f[p0:p1], old_f[p0:p1])
+                if counts is not None:
+                    self._switch_update(
+                        counts, b, n, j, old_f[p0:p1], new_f[p0:p1], accept
+                    )
                 # write the accepted boxes (a far pair's two boxes hold the
                 # same values on the pixels they share)
                 ap = accept if of_piece is None else accept[of_piece]
