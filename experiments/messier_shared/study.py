@@ -200,6 +200,11 @@ for _s in (80, 128):
 for _n in ("S40H_t16_i4_l8", "S40H_t16_i4_l8_k50m50"):
     CONFIGS[_n + "_s20"] = dict(CONFIGS[_n], smc=dict(CONFIGS[_n]["smc"], num_sweeps=20))  # fmt: skip
 CONFIGS["S40H_t16_i4_l8_k50m100"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=50, per_group=100)  # fmt: skip
+# four times the catalogs: 50 histories of 200 particles
+CONFIGS["S40H_t16_i4_l8_k50m200"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=50, per_group=200)  # fmt: skip
+# 250 particles per history: the same total as the official split, and 2.5 times it
+CONFIGS["S40H_t16_i4_l8_k10m250"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=10, per_group=250)  # fmt: skip
+CONFIGS["S40H_t16_i4_l8_k25m250"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=25, per_group=250)  # fmt: skip
 # 50 x 50 with 20 sweeps and no image padding (half the cost of image padding 4)
 CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
     _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),
@@ -210,6 +215,12 @@ CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
 # the same with 10 sweeps
 CONFIGS["S40H_t16_i0_l8_k50m50"] = dict(
     _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),
+    groups=50,
+    per_group=50,
+)
+# the official configuration with image padding 8
+CONFIGS["S40H_t16_i8_l8_k50m50"] = dict(
+    _padding(16, 8, 8, slot_density=10 / 64, history_selection="per_group"),
     groups=50,
     per_group=50,
 )
