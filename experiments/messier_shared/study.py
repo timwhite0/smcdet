@@ -205,6 +205,9 @@ CONFIGS["S40H_t16_i4_l8_k50m200"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=50, p
 # 250 particles per history: the same total as the official split, and 2.5 times it
 CONFIGS["S40H_t16_i4_l8_k10m250"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=10, per_group=250)  # fmt: skip
 CONFIGS["S40H_t16_i4_l8_k25m250"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=25, per_group=250)  # fmt: skip
+# the same splits at M2's slot density
+for _k in (10, 25):
+    CONFIGS[f"S128H_t16_i4_l8_k{_k}m250"] = dict(CONFIGS["S128H_t16_i4_l8_k50m50"], groups=_k, per_group=250)  # fmt: skip
 # 50 x 50 with 20 sweeps and no image padding (half the cost of image padding 4)
 CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
     _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),
