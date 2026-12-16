@@ -208,10 +208,13 @@ CONFIGS["S40H_t16_i4_l8_k25m250"] = dict(CONFIGS["S40H_t16_i4_l8"], groups=25, p
 # the same splits at M2's slot density
 for _k in (10, 25):
     CONFIGS[f"S128H_t16_i4_l8_k{_k}m250"] = dict(CONFIGS["S128H_t16_i4_l8_k50m50"], groups=_k, per_group=250)  # fmt: skip
+# 25 histories of 200 particles: twice the official total
+for _s in (40, 128):
+    CONFIGS[f"S{_s}H_t16_i4_l8_k25m200"] = dict(CONFIGS[f"S{_s}H_t16_i4_l8_k50m50"], groups=25, per_group=200)  # fmt: skip
 # A Poisson count prior in place of independent slots (smcdet/cells.py):
 # the same slots, the number of sources in a cell Poisson
 for _s in (40, 128):
-    for _split in ("k50m50", "k10m250", "k25m250"):
+    for _split in ("k50m50", "k10m250", "k25m250", "k25m200"):
         CONFIGS[f"S{_s}H_t16_i4_l8_{_split}_pois"] = dict(CONFIGS[f"S{_s}H_t16_i4_l8_{_split}"], count_prior="poisson")  # fmt: skip
 # 50 x 50 with 20 sweeps and no image padding (half the cost of image padding 4)
 CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(

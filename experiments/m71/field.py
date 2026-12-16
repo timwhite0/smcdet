@@ -31,6 +31,11 @@ DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
 # particles, 10 sweeps, one history per group
 OFFICIAL = "S40H_t16_i4_l8_k50m50"
 
+# light of stars fainter than the limit, in counts per pixel per star per
+# pixel above it (messier_shared/fit_local.py): the fitted slope, -1.4, is
+# indistinguishable from zero, so the background carries no such term
+FAINT_LIGHT_SLOPE = 0.0
+
 # model fitting (messier_shared/fit_first_pass.py, fit_pixel_model.py)
 # first guess of a star's SDSS flux over 10^((22.5 - V) / 2.5): the scale
 # fitted in 2024 over SDSS's calibration (the default is 1)
