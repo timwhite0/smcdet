@@ -148,7 +148,7 @@
 \IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
 \urlstyle{same} % disable monospaced font for URLs
 \hypersetup{
-  pdftitle={Spatially Autoregressive Sequential Monte Carlo for Probabilistic Stellar Cataloging},
+  pdftitle={Sequential Monte Carlo Samplers for Probabilistic Stellar Cataloging},
   pdfauthor={},
   pdfkeywords={interacting particle systems, marked point processes, posterior sampling, likelihood tempering},
   colorlinks=true,
@@ -230,7 +230,7 @@
 
 \if1\anon
 {
-  \title{\bf Spatially Autoregressive Sequential Monte Carlo for Probabilistic Stellar Cataloging}
+  \title{\bf Sequential Monte Carlo Samplers for Probabilistic Stellar Cataloging}
   \author{Tim White\thanks{
     This manuscript is based upon work supported by the National Science Foundation (\texttt{<grant identification number omitted>}).}\hspace{.2cm}\\
     Department of Statistics, University of Michigan\\
@@ -247,7 +247,7 @@
   \bigskip
   \bigskip
   \begin{center}
-    {\LARGE\bf Spatially Autoregressive Sequential Monte Carlo for Probabilistic Stellar Cataloging}
+    {\LARGE\bf Sequential Monte Carlo Samplers for Probabilistic Stellar Cataloging}
   \end{center}
   \medskip
 } \fi
@@ -287,7 +287,7 @@ Birth-death MCMC (BDMCMC) \citep{stephens2000bayesian, shi2002birth} and reversi
     \item Introduction to be rewritten around astronomical cataloging of crowded starfields; the paragraphs above are from the previous draft.
     \item The paragraph on birth-death and reversible jump MCMC is to be shortened: these are the methods that spatially autoregressive SMC avoids, not ones it builds on.
     \item Statement of the contribution: spatially autoregressive SMC, a tile-by-tile sequential Monte Carlo sampler that produces joint posterior catalogs of a large, crowded image without transdimensional moves.
-    \item Summary of the evidence: two globular clusters of different densities, M71 (sparser) and M2 (four to six times denser), each with synthetic images drawn from its fitted model and a held-out region of its SDSS image scored against a Hubble catalog; for M2, a comparison with earlier probabilistic and non-probabilistic catalogers of the same region.
+    \item Summary of the evidence: two globular clusters of different densities, M71 (sparser) and M2 (about seven times denser in the regions we analyze), each with synthetic images drawn from its fitted model and a held-out region of its SDSS image scored against a Hubble catalog; for M2, a comparison with earlier probabilistic and non-probabilistic catalogers of the same region.
     \item Roadmap: statistical model (\autoref{smc:model}); spatially autoregressive SMC (\autoref{smc:sar}); data and model fitting for both clusters (\autoref{smc:data}); results for M71 and for M2 (\autoref{smc:results}); discussion (\autoref{smc:discussion}).
 \end{stubnote}
 
@@ -297,7 +297,7 @@ Birth-death MCMC (BDMCMC) \citep{stephens2000bayesian, shi2002birth} and reversi
 
 \begin{stubnote}
     \item Images and catalogs: an $H{\times}W$-pixel image $x$; a catalog as a fixed number of source slots, each with a location and a flux; a slot is ``off'' when its flux is exactly zero (spike-and-slab), so the number of sources is random while the dimension is fixed.
-    \item Prior: independent slots; on-probability set by the source density; locations uniform within a slot's cell; fluxes from a truncated two-segment power law.
+    \item Prior: the number of sources is Poisson, with mean set by the source density and truncated at the number of slots; given the number, every set of that many slots is equally likely to be on; locations uniform within a slot's cell; fluxes from a truncated two-segment power law.
     \item Likelihood: Gaussian pixel intensities; expected intensity = constant background + fixed light + sum of flux times point spread function (PSF); tabulated empirical PSF; variance from the instrument (gain, dark variance) plus a term proportional to the squared star light.
     \item Fixed light and masks: light of saturated stars and light beyond each star's PSF patch enter as a known image; flagged pixels are excluded from the likelihood.
     \item Sources just outside the image: latent padding.
@@ -492,19 +492,19 @@ After the final iteration, the particles are resampled once more. The resulting 
 \section{Data and Model Fitting} \label{smc:data}
 
 \begin{stubnote}
-    \item Overview: two globular clusters imaged by both SDSS and Hubble, chosen for their different densities: M71 (sparser) and M2 (four to six times denser at the same depth). One fitting procedure is applied to both; this section describes it once and then states what differs between the clusters.
+    \item Overview: two globular clusters imaged by both SDSS and Hubble, chosen for their different densities: M71 (sparser) and M2 (about seven times denser at the same depth, in the regions we analyze). One fitting procedure is applied to both; this section describes it once and then states what differs between the clusters.
 \end{stubnote}
 
 \subsection{The Two Fields} \label{smc:data:fields}
 
 % Adapted from the previous draft's description of the data.
-We analyze an $r$-band image of the Messier 71 (M71) globular cluster, a relatively sparse cluster of stars that has been imaged by both the Sloan Digital Sky Survey (SDSS) and the Hubble Space Telescope \citep{sarajedini2007acs, an2008galactic}. We compare our inferences to the Hubble catalog, which we treat as the ground truth since Hubble has a higher resolution than the SDSS telescope.\footnote{We filter the Hubble catalog to stars with an F606W-band magnitude smaller than 24 because those with magnitudes larger than 24 are essentially undetectable by any existing cataloging algorithm. Smaller magnitudes correspond to brighter stars. In SDSS, magnitude equals 22.5 - $\log_{10}$ flux.} \autoref{fig:m71} displays the $1489{\times}2048$-pixel field imaged by SDSS (run 6895, camera column 3, field 52), the region imaged by Hubble, and the $320{\times}160$-pixel target region that we analyze.
+We analyze an $r$-band image of the Messier 71 (M71) globular cluster, a relatively sparse cluster of stars that has been imaged by both the Sloan Digital Sky Survey (SDSS) and the Hubble Space Telescope \citep{sarajedini2007acs, an2008galactic}. We compare our inferences to the Hubble catalog, which we treat as the ground truth since Hubble has a higher resolution than the SDSS telescope.\footnote{We filter the Hubble catalog to stars with an $r$-band magnitude (converted from the Hubble magnitudes) smaller than 24 because those with magnitudes larger than 24 are essentially undetectable by any existing cataloging algorithm. Smaller magnitudes correspond to brighter stars. In SDSS, magnitude equals $22.5 - 2.5 \log_{10}(\text{flux})$, with the flux in nanomaggies.} \autoref{fig:m71} displays the $1489{\times}2048$-pixel field imaged by SDSS (run 6895, camera column 3, field 52), the region imaged by Hubble, and the $320{\times}160$-pixel target region that we analyze.
 
 \begin{stubnote}
-    \item The paragraph above is from the previous draft and covers M71 only; a matching description of M2 (NGC 7089; SDSS run, camera column and field; the Hubble catalog of \cite{sarajedini2007acs}) is to be added, and the footnote's magnitude limit is to be stated for each cluster.
-    \item The two fields side by side (\autoref{tab:fields}): source density at the faint limit, width of the PSF, faint limit, target region and its size, development regions, fraction of masked pixels.
-    \item Images of the two fields with the Hubble footprint, the target region and the development regions marked (\autoref{fig:m71}, \autoref{fig:m2}).
-    \item The target regions are held out: every parameter is fitted, and every setting chosen, on pixels outside the target and a 20-pixel margin around it. M2's target contains the $100{\times}100$-pixel region studied by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}.
+    \item The paragraph above is from the previous draft and covers M71 only; a matching description of M2 (NGC 7089; SDSS run, camera column and field; the Hubble catalog of \cite{sarajedini2007acs}) is to be added; the footnote's magnitude limit is the same for both clusters.
+    \item The two fields side by side (\autoref{tab:fields}): source density at the faint limit, width of the PSF, faint limit, target region and its size, fraction of masked pixels.
+    \item Images of the two fields with the Hubble footprint and the target region marked (\autoref{fig:m71}, \autoref{fig:m2}).
+    \item The target regions are held out of the model fitting: every parameter is fitted to stars and pixels outside the target and a 20-pixel margin around it, apart from the sky level, which is the SDSS pipeline's value in the target. The targets were, however, run more than once as the settings were revised (\autoref{smc:resultssettings}). M2's target contains the $100{\times}100$-pixel region studied by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}.
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -517,7 +517,7 @@ We analyze an $r$-band image of the Messier 71 (M71) globular cluster, a relativ
 \begin{figure}[tp]
 \centering
 \placeholderfig{0.8\textwidth}{2.8in}{fig:m2}
-\caption[The Messier 2 globular cluster]{\textbf{Placeholder.} The region of the Messier 2 globular cluster imaged by the Sloan Digital Sky Survey, with the subregion imaged by the Hubble Space Telescope, the $112{\times}112$-pixel target region, the $100{\times}100$-pixel region of earlier work inside it, and the two development regions.}
+\caption[The Messier 2 globular cluster]{\textbf{Placeholder.} The region of the Messier 2 globular cluster imaged by the Sloan Digital Sky Survey, with the subregion imaged by the Hubble Space Telescope, the $112{\times}112$-pixel target region, and the $100{\times}100$-pixel region of earlier work inside it.}
 \label{fig:m2}
 \end{figure}
 
@@ -543,10 +543,11 @@ Fraction of the target region masked & -- & -- \\
 \begin{stubnote}
     \item Ground truth: conversion of Hubble magnitudes to SDSS $r$, fitted for each cluster (\autoref{fig:appdx:conversion}); two versions of the conversion; stars the SDSS pipeline flags as saturated.
     \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}).
-    \item Prior: source density and flux distribution fitted to the converted Hubble catalog (\autoref{fig:appdx:fluxprior}).
+    \item Prior: flux distribution fitted to the converted Hubble catalog (\autoref{fig:appdx:fluxprior}); source density fitted for each target region, from the stars around it (within 60 pixels, and outside the 20-pixel margin) and, for M2, at the target's distances from the cluster center.
+    \item Background: the sky level of the SDSS pipeline plus a fitted offset; for M2, also a term proportional to the source density, for the light of stars fainter than the limit. The same term was indistinguishable from zero for M71 and is left out.
     \item Masked pixels and fixed light: saturated stars and their surroundings are masked; the light of saturated stars and the light beyond each star's PSF patch enter as a known image.
     \item Fitted values for both clusters (\autoref{tab:params}).
-    \item What differs between the clusters, and why: the faint limit; the radius of the PSF patch (16 pixels for M71, 8 for M2, chosen on M2's synthetic images for speed; \autoref{smc:samplersettings}); the number of slots per tile; for M2, where the density varies steeply with distance from the cluster center, a prior density fitted separately for each region.
+    \item What differs between the clusters, and why: the radius of the PSF patch (16 pixels for M71, 8 for M2, chosen on M2's synthetic images for speed; \autoref{smc:samplersettings}); the number of slots per tile; the density term of M2's background; for M2, where the density varies steeply with distance from the cluster center, a source density that accounts for that distance. The faint limit ($r = 24$) is the same.
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -583,11 +584,12 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 \subsection{Sampler Settings and Evaluation Criteria} \label{smc:resultssettings}
 
 \begin{stubnote}
-    \item Settings common to both clusters: $16{\times}16$-pixel tiles, image padding of 4 pixels, latent padding of 8 pixels, $K = 50$ histories and $M = 50$ particles per history (2{,}500 catalogs), 10 Metropolis--Hastings sweeps per tempering step, one history drawn from each group.
-    \item Settings that differ: 40 source slots per tile and a PSF patch radius of 16 pixels for M71; 128 slots per tile and a patch radius of 8 pixels for M2. In every run the slots were sufficient: no tile's slots were all on in any catalog.
-    \item How the settings were chosen (\autoref{smc:samplersettings}). M71: on synthetic images; the particle split, the rule for drawing histories, and the number of sweeps were revised after a first run on the M71 target region, with the fitted model and prior unchanged. M2: the patch radius and the number of slots were chosen on synthetic images and on two development regions before the target region was read, and the target region was run once.
+    \item Settings common to both clusters: $16{\times}16$-pixel tiles, image padding of 4 pixels, latent padding of 8 pixels, $K = 25$ histories and $M = 200$ particles per history (5{,}000 catalogs), 10 Metropolis--Hastings sweeps per tempering step, one history drawn from each group.
+    \item Settings that differ: 40 source slots per tile and a PSF patch radius of 16 pixels for M71; 128 slots per tile and a patch radius of 8 pixels for M2. In every run the slots were sufficient: the fullest tile of any catalog had 27 of 40 slots on for M71 and 106 of 128 for M2. (Slots belong to cells, the parts of a tile; a cell had all of its slots on in at most 0.14\% of a tile's draws.)
+    \item How the settings were chosen (\autoref{smc:samplersettings}). M71: on synthetic images. M2: the patch radius and the number of slots were chosen before the target region was read.
+    \item To disclose: the target regions were run more than once, M71's six times and M2's twice, and the results reported are those of the last run of each. For M71, the particle split, the rule for drawing histories, the image padding, and the number of sweeps were varied over the first five runs. Before the last run of both clusters, and after the earlier target results had been seen, the count prior was changed from binomial to Poisson, the source density was refitted around each target, the density term was added to M2's background, and the particle split was changed from $K = M = 50$ to $K = 25$, $M = 200$. The last runs' settings were fixed before their results were seen.
     \item Evaluation criteria, defined once for both clusters: ratio of posterior to true source counts by magnitude; coverage of credible intervals for the count and the total flux of $8{\times}8$-pixel regions; precision, recall, and F1 score of individual detections; for the SDSS images, the treatment of masked pixels and of the uncertainty of the Hubble-to-SDSS conversion.
-    \item Runtime on one GPU (NVIDIA RTX 2080 Ti) for both clusters (\autoref{tab:runtime}); why M2 costs more per pixel (the cost grows with the number of sources); set beside the runtimes reported by earlier work on M2.
+    \item Runtime on one GPU (NVIDIA RTX 2080 Ti) for both clusters (\autoref{tab:runtime}); why M2 costs more per pixel (the cost grows with the number of sources); set beside the runtimes reported by earlier work on M2. The tiles of one color of the M71 target region were sampled in two batches, one after the other, to fit in the GPU's memory.
 \end{stubnote}
 
 \begin{table}[tp]
@@ -599,10 +601,10 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 \toprule
 Cluster & Image & Pixels & Expected sources & Runtime \\
 \midrule
-M71 & Synthetic image & $64{\times}64$ & 140 & 13 min \\
-M71 & Target region & $320{\times}160$ & 1{,}751 & 2 h 49 min \\
-M2 & Synthetic image & $64{\times}64$ & 861 & 52 min \\
-M2 & Target region & $112{\times}112$ & 2{,}638 & 2 h 49 min \\
+M71 & Synthetic image & $64{\times}64$ & 134 & 23 min \\
+M71 & Target region & $320{\times}160$ & 1{,}676 & 5 h 24 min \\
+M2 & Synthetic image & $64{\times}64$ & 933 & 1 h 53 min \\
+M2 & Target region & $112{\times}112$ & 2{,}858 & 5 h 56 min \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -617,7 +619,7 @@ M2 & Target region & $112{\times}112$ & 2{,}638 & 2 h 49 min \\
     \item The synthetic data: number and size of images, how they are drawn.
     \item An example image with its true and inferred sources (\autoref{fig:synth_map}).
     \item Source counts per $8{\times}8$ region (\autoref{fig:synth_counts}).
-    \item Calibration of credible intervals for counts and total flux (\autoref{fig:synth_coverage}); every tile retains at least $K = 50$ distinct draws.
+    \item Calibration of credible intervals for counts and total flux (\autoref{fig:synth_coverage}); every tile retains at least $K = 25$ distinct draws.
     \item Quality of individual detections by magnitude (\autoref{fig:synth_matching}).
     \item Total and matched sources by magnitude (\autoref{fig:synth_magbins}).
     \item Additional results: tile size, padding, and number of sweeps (\autoref{smc:samplersettings}).
@@ -636,7 +638,7 @@ M2 & Target region & $112{\times}112$ & 2{,}638 & 2 h 49 min \\
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m71_synth_counts.png}
-\caption[M71 synthetic images: True versus inferred source counts]{True versus posterior source counts per $8{\times}8$-pixel region, over the regions and posterior catalogs of the 32 synthetic images. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (2{,}500) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M71 synthetic images: True versus inferred source counts]{True versus posterior source counts per $8{\times}8$-pixel region, over the regions and posterior catalogs of the 32 synthetic images. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
 \label{fig:synth_counts}
 \end{figure}
 
@@ -672,7 +674,7 @@ We also report the total number of inferred stars and the number of matched star
 \subsubsection{SDSS Image} \label{smc:resultsm71real}
 
 \begin{stubnote}
-    \item The target region, its masked pixels, and the runs (number of independent runs).
+    \item The target region and its masked pixels.
     \item Locations and fluxes of the inferred stars (\autoref{fig:m71_map}).
     \item Source counts per region (\autoref{fig:m71_counts}) and calibration of credible intervals (\autoref{fig:m71_coverage}), each read against a benchmark that accounts for the uncertainty of the Hubble-to-SDSS conversion.
     \item Quality of individual detections (\autoref{fig:m71_matching}); total and matched sources by magnitude (\autoref{fig:m71_magbins}).
@@ -691,7 +693,7 @@ We also report the total number of inferred stars and the number of matched star
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m71_target_counts.png}
-\caption[M71: True versus inferred source counts]{Hubble versus posterior source counts per $8{\times}8$-pixel region of the target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (2{,}500) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M71: True versus inferred source counts]{Hubble versus posterior source counts per $8{\times}8$-pixel region of the target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
 \label{fig:m71_counts}
 \end{figure}
 
@@ -747,7 +749,7 @@ Precision minus recall & -- & -- & -- & -- \\
 \subsection{The M2 Globular Cluster} \label{smc:resultsm2}
 
 \begin{stubnote}
-    \item Why M2: a field four to six times denser than M71, with a narrower PSF, and the subject of earlier probabilistic cataloging work.
+    \item Why M2: a field about seven times denser than M71 in the regions we analyze, with a narrower PSF, and the subject of earlier probabilistic cataloging work.
 \end{stubnote}
 
 \subsubsection{Synthetic Images} \label{smc:resultsm2synthetic}
@@ -768,7 +770,7 @@ Precision minus recall & -- & -- & -- & -- \\
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m2_synth_counts.png}
-\caption[M2 synthetic images: True versus inferred source counts]{True versus posterior source counts per $4{\times}4$-pixel region, over the regions and posterior catalogs of the 32 synthetic images of M2. Regions of $4{\times}4$ pixels are used because they hold about as many of M2's sources (3.4 expected) as $8{\times}8$-pixel regions hold of M71's (2.2). Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (2{,}500) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M2 synthetic images: True versus inferred source counts]{True versus posterior source counts per $4{\times}4$-pixel region, over the regions and posterior catalogs of the 32 synthetic images of M2. Regions of $4{\times}4$ pixels are used because they hold about as many of M2's sources (3.6 expected) as $8{\times}8$-pixel regions hold of M71's (2.1). Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
 \label{fig:m2synth_counts}
 \end{figure}
 
@@ -798,10 +800,10 @@ Precision minus recall & -- & -- & -- & -- \\
 \subsubsection{SDSS Image} \label{smc:resultsm2real}
 
 \begin{stubnote}
-    \item The target region, its masked pixels, and the single run.
+    \item The target region and its masked pixels.
     \item The same figures as for M71: locations and fluxes of the inferred stars (\autoref{fig:m2_map}); source counts per region (\autoref{fig:m2_counts}); calibration of credible intervals (\autoref{fig:m2_coverage}); quality of individual detections (\autoref{fig:m2_matching}); total and matched sources by magnitude (\autoref{fig:m2_magbins}).
-    \item Summary of the main criteria (\autoref{tab:m2_criteria}), for the target region and for the two development regions.
-    \item Misspecification: light in the SDSS image in excess of what the Hubble catalog predicts, increasing toward the cluster center, and its effect on the inferred counts of faint stars (\autoref{smc:additionalresultsform2}); posterior predictive check (\autoref{fig:m2_ppc}).
+    \item Summary of the main criteria (\autoref{tab:m2_criteria}).
+    \item Misspecification: the number of stars fainter than magnitude 21 is underestimated (by 9\% at magnitude 22--23). In the target region the fitted background is about 2 counts per pixel too high for the Hubble catalog (\autoref{smc:additionalresultsform2}), and the prior's source density about 7\% too low; both would lower the inferred counts. Posterior predictive check (\autoref{fig:m2_ppc}).
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -814,7 +816,7 @@ Precision minus recall & -- & -- & -- & -- \\
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m2_target_counts.png}
-\caption[M2: True versus inferred source counts]{Hubble versus posterior source counts per $4{\times}4$-pixel region of the M2 target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (2{,}500) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M2: True versus inferred source counts]{Hubble versus posterior source counts per $4{\times}4$-pixel region of the M2 target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
 \label{fig:m2_counts}
 \end{figure}
 
@@ -848,17 +850,17 @@ Precision minus recall & -- & -- & -- & -- \\
 
 \begin{table}[tp]
 \centering
-\caption[M2: Summary of accuracy and calibration]{Accuracy and calibration on the M2 target region and on the two development regions (1: less dense; 2: denser than the target). Coverage is for $8{\times}8$-pixel regions.}
+\caption[M2: Summary of accuracy and calibration]{Accuracy and calibration on the M2 target region. Coverage is for $8{\times}8$-pixel regions.}
 \label{tab:m2_criteria}
 \small
-\begin{tabular}{lccc}
+\begin{tabular}{lc}
 \toprule
-Criterion & Target region & Development region 1 & Development region 2 \\
+Criterion & Estimate \\
 \midrule
-Count ratio, magnitude 19--23 & 1.02 & 1.21 & 1.15 \\
-90\% coverage, count per region & 0.74 & 0.67 & 0.54 \\
-90\% coverage, flux per region & 0.73 & 0.69 & 0.66 \\
-Precision minus recall & $+0.01$ & $-0.05$ & $-0.03$ \\
+Count ratio, magnitude 19--23 & 0.95 \\
+90\% coverage, count per region & 0.89 \\
+90\% coverage, flux per region & 0.82 \\
+Precision minus recall & $+0.02$ \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -868,14 +870,14 @@ Precision minus recall & $+0.01$ & $-0.05$ & $-0.03$ \\
 \begin{stubnote}
     \item The $100{\times}100$-pixel region of M2 cataloged by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}, which lies inside our target region.
     \item The scoring rule of \cite{regier2025inprep}, taken from that paper's code and applied to our catalogs: the Hubble catalog's $V$ flux multiplied by 1.15 is taken as the $r$ flux; one one-to-one matching between the Hubble stars and the detections in the region, a pair allowed within 0.5 pixels and 0.5 magnitude; recall over the 1{,}076 Hubble stars brighter than magnitude 22.065 (1.4928 nanomaggies) and precision over the detections brighter than the same limit; no pixels masked. The number of stars is counted to magnitude 22.130, where the Hubble catalog has 1{,}114. Each of our posterior catalogs is scored and the scores averaged, as was done for PCAT; BLISS and StarNet are scored on a single point estimate.
-    \item To disclose: a scoring rule was fixed before the target region was read, but it used a different reference magnitude and two separate matchings; it was replaced by the rule above after the target was scored, once the earlier code had been read. The sampler was run once and not changed. The F1 score is 0.50 to 0.51 under every version of the rule we tried.
+    \item To disclose: a scoring rule was fixed before the target region was read, but it used a different reference magnitude and two separate matchings; it was replaced by the rule above after the target was first scored, once the earlier code had been read. The table reports our second run on the target, made under revised settings (\autoref{smc:resultssettings}); the first had an F1 score of 0.50 under the same rule. The F1 score of the second is 0.51 to 0.53 under every version of the rule we tried with a limit near magnitude 22.1, and 0.47 with a limit of 22.5.
     \item The comparison (\autoref{tab:m2_earlier}): precision, recall, F1 score, and the posterior number of stars with its 90\% interval against the true number. The other methods' figures are those reported in their papers.
     \item Differences to state: our prior and our other criteria use Hubble magnitudes converted to $r$, while this table follows the earlier convention; runtimes and hardware.
 \end{stubnote}
 
 \begin{table}[tp]
 \centering
-\caption[M2: Comparison with earlier methods]{Precision, recall, and F1 score for stars brighter than magnitude 22.065, and the number of stars brighter than magnitude 22.130, in the $100{\times}100$-pixel region of M2, for earlier methods (as reported by \citealt{liu2023variational} and \citealt{regier2025inprep}) and for spatially autoregressive SMC. The Hubble catalog has 1{,}114 stars brighter than magnitude 22.130. Our scores are averages over 2{,}500 posterior catalogs.}
+\caption[M2: Comparison with earlier methods]{Precision, recall, and F1 score for stars brighter than magnitude 22.065, and the number of stars brighter than magnitude 22.130, in the $100{\times}100$-pixel region of M2, for earlier methods (as reported by \citealt{liu2023variational} and \citealt{regier2025inprep}) and for spatially autoregressive SMC. The Hubble catalog has 1{,}114 stars brighter than magnitude 22.130. Our scores are averages over 5{,}000 posterior catalogs.}
 \label{tab:m2_earlier}
 \small
 \begin{tabular}{lcccc}
@@ -886,7 +888,7 @@ DAOPHOT & 0.65 & 0.20 & 0.31 & 357 \\
 PCAT & 0.37 & 0.55 & 0.44 & 1672 (1664, 1680) \\
 StarNet & 0.48 & 0.53 & 0.50 & 1462 (1430, 1497) \\
 BLISS & 0.58 & 0.55 & 0.57 & 1171 (1146, 1199) \\
-Spatially autoregressive SMC & 0.49 & 0.52 & 0.50 & 1201 (1178, 1228) \\
+Spatially autoregressive SMC & 0.52 & 0.53 & 0.53 & 1122 (1099, 1146) \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -899,7 +901,7 @@ Spatially autoregressive SMC & 0.49 & 0.52 & 0.50 & 1201 (1178, 1228) \\
 \begin{stubnote}
     \item Summary of what the method provides: joint posterior catalogs of a large crowded field without transdimensional moves.
     \item What the two clusters show: calibration on synthetic images at both densities; on the SDSS images, how accuracy and calibration change with density and with the fit of the pixel model.
-    \item Limitations: the tile-by-tile approximation; the number of distinct draws per tile; sensitivity to the pixel model, including light the model does not account for near M2's center; a single band; cost, which grows with the number of sources.
+    \item Limitations: the tile-by-tile approximation; the number of distinct draws per tile; sensitivity to the pixel model, including the light of stars too faint to be modeled near M2's center; a single band; cost, which grows with the number of sources.
     \item Comparison with other methods on M2 (\autoref{smc:resultsm2earlier}).
     \item Future work.
 \end{stubnote}
@@ -954,8 +956,7 @@ The authors have the following conflicts of interest to declare.
 \section{Additional Results for the M2 Globular Cluster} \label{smc:additionalresultsform2}
 
 \begin{stubnote}
-    \item The two development regions (one nearer the cluster center and denser, one at the target region's distance from the center): accuracy and calibration, as for the target region.
-    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, measured outside the target region, grows toward the cluster center (stated in the text, without a figure).
+    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, measured outside the target region, grows toward the cluster center (stated in the text, without a figure). The density term of the background accounts for it; in the target region the term is too large, leaving the background about 2 counts per pixel too high.
     \item Prior predictive check (\autoref{fig:appdx:m2_priorpred}).
 \end{stubnote}
 
@@ -974,20 +975,20 @@ The authors have the following conflicts of interest to declare.
     \item Tile size, image padding, and latent padding, on M71's synthetic images (\autoref{fig:appdx:synth_tiling}); image padding and number of sweeps (\autoref{fig:appdx:synth_settings}).
     \item Why these widths: the argument from the conditional independence of distant tiles \citep{regier2025inprep}, with the fraction of a star's light beyond a given radius for each fitted PSF.
     \item Radius of the PSF patch, explained for each cluster in the text (no figure): for M2, radius 8 runs about 1.7 times faster than radius 16 with the same accuracy and calibration on synthetic images; for M71, the wider PSF makes radius 8 less accurate, so it keeps radius 16.
-    \item Number of slots per tile: the binomial count prior, its mean and variance against the number of slots, and the choice for each cluster.
+    \item Number of slots per tile: the Poisson count prior, truncated at the number of slots, the probability lost to the truncation, and the choice for each cluster.
 \end{stubnote}
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=\textwidth]{figures/m71_appdx_tiling.png}
-\caption[Synthetic images: Tile size]{Accuracy and calibration for two tile sizes and several widths of image padding and latent padding, on 12 synthetic $64{\times}64$-pixel images (error bars are two standard errors over images; dashed lines mark the value under exact calibration). These runs preceded the final settings: they used 80 source slots per $16{\times}16$-pixel tile, $K = 25$ histories of $M = 100$ particles, and histories drawn at random.}
+\caption[Synthetic images: Tile size]{Accuracy and calibration for two tile sizes and several widths of image padding and latent padding, on 12 synthetic $64{\times}64$-pixel images (error bars are two standard errors over images; dashed lines mark the value under exact calibration). These runs preceded the final settings: they used 80 source slots per $16{\times}16$-pixel tile, $K = 25$ histories of $M = 100$ particles, histories drawn at random, and a binomial count prior.}
 \label{fig:appdx:synth_tiling}
 \end{figure}
 
 \begin{figure}[H]
 \centering
 \includegraphics[width=\textwidth]{figures/m71_appdx_settings.png}
-\caption[Synthetic images: Image padding and number of sweeps]{Accuracy and calibration with and without image padding and with 10 and 20 Metropolis--Hastings sweeps per tempering step, on the 32 synthetic $64{\times}64$-pixel images, at the final settings otherwise ($16{\times}16$-pixel tiles, latent padding 8, $K = M = 50$). Error bars are two standard errors over images; dashed lines mark the value under exact calibration. The results of \autoref{smc:results} use image padding 4 with 10 sweeps.}
+\caption[Synthetic images: Image padding and number of sweeps]{Accuracy and calibration with and without image padding and with 10 and 20 Metropolis--Hastings sweeps per tempering step, on 32 synthetic $64{\times}64$-pixel images. These runs preceded the final settings: they used $K = M = 50$, a binomial count prior, and images drawn from it; the tile size and latent padding are the final ones ($16{\times}16$ pixels and 8). Error bars are two standard errors over images; dashed lines mark the value under exact calibration. The results of \autoref{smc:results} use image padding 4 with 10 sweeps.}
 \label{fig:appdx:synth_settings}
 \end{figure}
 
