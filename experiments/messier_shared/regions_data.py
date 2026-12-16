@@ -532,9 +532,10 @@ def build_new(
     return d
 
 
-def render_new(locs, flux, shape, model, level, rng):
+def render_new(locs, flux, shape, model, level, rng, known=None):
     """An image of stars under the new model: PSF patch, light beyond the
-    patch, constant background, the model's noise."""
+    patch, constant background, the model's noise. known: optional light
+    [H, W] of further stars (the saturated ones), in counts."""
     H, W = shape
     cpn = model["counts_per_nmgy"]
     pix_index = np.arange(H * W).reshape(H, W)
@@ -549,6 +550,8 @@ def render_new(locs, flux, shape, model, level, rng):
         flux * cpn
     )
     star = star.reshape(H, W)
+    if known is not None:
+        star = star + known
     rate = level + star
     var = rate / model["gain"] + model["dark_variance"] + (model["noise_c"] * star) ** 2
     return rate + rng.standard_normal((H, W)) * np.sqrt(var), star
