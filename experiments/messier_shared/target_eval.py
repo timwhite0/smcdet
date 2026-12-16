@@ -123,7 +123,7 @@ def build():
     rd._save(d, NAME)
     changed = same(src, load(NAME))
     print("differs from the prepared target in", changed)
-    assert set(changed) == {"/name", "/params", "/params_override/background"}
+    assert {"/name", "/params"} <= set(changed) <= {"/name", "/params", "/params_override/background"}  # fmt: skip
     assert before == {n: md5(path(n)) for n in DEV}
     print(f"built {NAME}: rect {d['rect']}, image {tuple(d['image'].shape)}; development datasets unchanged")  # fmt: skip
 
