@@ -35,6 +35,7 @@ from smcdet.checkerboard import checkerboard_color  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import TARGET_DATA  # noqa: E402
 
 LEVELS = torch.linspace(0.05, 0.95, 19, dtype=torch.float64)
 INK, GREY = "#33373d", "#666666"
@@ -75,7 +76,7 @@ def coverage(u):
 def main():
     ps.use("final")
     syn = pool([tables(ps.load(CONFIG, k)) for k in range(32)])
-    o, d = me.load(f"new_real_target_{CONFIG}_s0")
+    o, d = me.load(f"{TARGET_DATA}_{CONFIG}_s0")
     real = pool([tables(ev.drop_masked(me.with_truth(o, d, "law")))])
     sets = (("32 synthetic images", syn), (f"{cluster.field().NAME} target", real))
     fig, axes = plt.subplots(2, 2, figsize=(10.5, 9.6), sharex=True, sharey=True)

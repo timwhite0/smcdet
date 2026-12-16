@@ -79,12 +79,14 @@ FISHER = dict(rw_scale="fisher")
 
 
 def __getattr__(name):
-    """OFFICIAL: the name of the configuration of the cluster's reported
-    results (its field.py). For M71: tile 16, image padding 4, latent padding
-    8, 40 slots per tile, 50 histories x 50 particles, 10 sweeps, one history
-    per group (S40H_t16_i4_l8_k50m50, defined below)."""
-    if name == "OFFICIAL":
-        return cluster.field().OFFICIAL
+    """What the cluster's reported results use, from its field.py. OFFICIAL:
+    the configuration. For M71: tile 16, image padding 4, latent padding 8, 40
+    slots per tile, 25 histories x 200 particles, 10 sweeps, one history per
+    group, Poisson count prior (defined below). FIRST_OFFICIAL: the one before
+    it. PARAMS: the parameter file. SYNTHETIC: the synthetic images' datasets,
+    <SYNTHETIC>_<k>. TARGET_DATA: the target's dataset."""
+    if name in ("OFFICIAL", "FIRST_OFFICIAL", "PARAMS", "SYNTHETIC", "TARGET_DATA"):
+        return getattr(cluster.field(), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

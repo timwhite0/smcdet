@@ -51,7 +51,7 @@ from messier_shared import score_runs as me  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "results", "analysis", "real", "local_zero_point.json")
-from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import FIRST_OFFICIAL as CONFIG  # noqa: E402
 
 REGIONS = ("dense", "sparse", "target")
 MIN_ISO, MAG_LO, MAG_HI = 10.0, 14.0, 19.0

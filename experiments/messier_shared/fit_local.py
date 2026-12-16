@@ -39,6 +39,7 @@ unchanged.
 
     fit_local.py values NAME ... [--reach 60]
     fit_local.py build NAME ... [--reach 60] [--psf-radius R]
+    fit_local.py official                  the parameter file of the reported runs
 
 `values` prints the trial values for development regions. `build` writes the
 dataset local_real_NAME (local_real_NAME_R<R> with --psf-radius): the
@@ -50,6 +51,7 @@ answer, for several D. Nothing is written to the parameter files.
 
 import argparse
 import os
+import pickle
 import sys
 
 import numpy as np
@@ -330,9 +332,37 @@ def build(names, reach, psf_radius=None):
         print(f"{name}: density {old['counts_rate']:.4f} -> {d['density']:.4f} (field-wide {d['field']:.4f} x {d['ratio']:.3f}); background {level:.2f} -> {level + k * d['density']:.2f}; PSF patch radius {out['psf_radius']}")  # fmt: skip
 
 
+def official(reach):
+    """The parameter file of the reported runs (study.PARAMS): params_r with
+    the target's local density and, as background, the target's sky level plus
+    slope x density. Uses stars and pixels outside the target and its gap, and
+    the pipeline's sky level inside it. Refuses to overwrite."""
+    torch.set_num_threads(8)
+    name = cluster.field().PARAMS
+    path = cluster.data(f"{name}.pkl")
+    if os.path.exists(path):
+        raise SystemExit(f"{path} exists; not overwriting")
+    field = Field()
+    assert not (field.mask & rg.forbidden()).any()
+    k = fixed_slope()
+    if k is None:
+        left = Leftover()
+        assert not (left.use & rg.forbidden()).any()
+        k, rows = slope(field, left, reach)
+        print(f"slope {k:.2f} counts per star per pixel, from {len(rows)} squares")
+    old = common.load_params("params_r")
+    d = field.density(tuple(int(x) for x in rg.TEST), reach)
+    src = torch.load(os.path.join(rd.OUT, "new_real_target.pt"), map_location="cpu", weights_only=False)  # fmt: skip
+    level = float(src["params_override"]["background"])
+    new = dict(old, counts_rate=float(d["density"]), background=level + k * float(d["density"]))  # fmt: skip
+    with open(path, "wb") as f:
+        pickle.dump(new, f)
+    print(f"{name}: density {old['counts_rate']:.5f} -> {new['counts_rate']:.5f}; background {level:.3f} -> {new['background']:.3f} (slope {k:.2f})")  # fmt: skip
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["check", "values", "build"])
+    ap.add_argument("command", choices=["check", "values", "build", "official"])
     ap.add_argument("regions", nargs="*", help="values, build: development regions")
     ap.add_argument("--size", type=int, nargs="+", default=[112, 64])
     ap.add_argument("--reach", type=int, default=DISTANCES[0])
@@ -342,6 +372,8 @@ def main():
         check(args.size)
     elif args.command == "values":
         values(args.regions, args.reach)
+    elif args.command == "official":
+        official(args.reach)
     else:
         build(args.regions, args.reach, args.psf_radius)
 

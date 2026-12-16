@@ -52,13 +52,22 @@ DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
 PSF_RADIUS = 8
 
 # The configuration of the reported runs: M71's (tile 16, image padding 4,
-# latent padding 8, 50 histories x 50 particles) with 128 slots per 16 x 16
-# tile, for 54 expected stars per tile in the target (about 95 in its densest
-# tile). The dense window (115 per tile, 180 in its densest) has 208.
-OFFICIAL = "S128H_t16_i4_l8_k50m50"
+# latent padding 8, 25 histories x 200 particles, Poisson count prior) with
+# 128 slots per 16 x 16 tile, for 58 expected stars per tile in the target
+# (about 95 in its densest tile). The dense window (115 per tile, 180 in its
+# densest) has 208.
+OFFICIAL = "S128H_t16_i4_l8_k25m200_pois"
+FIRST_OFFICIAL = "S128H_t16_i4_l8_k50m50"  # binomial, until 2026-12-15
+
+# What the reported runs read (study.py looks these up): the prior and pixel
+# model with the target's local density and background (fit_local.py official),
+# the synthetic images (final_eval.py) and the target's dataset (target_eval.py).
+# The runs of 2026-12-11 to 12-14 read params_r, final_syn_<k> and
+# new_real_target under FIRST_OFFICIAL.
+PARAMS, SYNTHETIC, TARGET_DATA = "params_r_official", "rerun_syn", "rerun_real_target"
 # region of the count confusion matrix: 4 x 4 pixels hold about as many of
 # M2's stars (3.4 expected) as 8 x 8 hold of M71's (2.2)
 COUNT_REGION = 4
 # the target's prior, as fitted (fit_prior.py); target_eval.py checks it
-TARGET_PRIOR = dict(counts_rate=0.2103, flux_lower=0.2512, noise_c=0.0329)
+TARGET_PRIOR = dict(counts_rate=0.2279, flux_lower=0.2512, noise_c=0.0329)
 REGION_CONFIG = dict(dense="S208H_t16_i4_l8_k50m50")

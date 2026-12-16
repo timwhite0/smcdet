@@ -27,9 +27,19 @@ DEV = dict(
 DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
 
 # the sampler configuration of the paper's results (study.CONFIGS): tile 16,
-# image padding 4, latent padding 8, 40 slots per tile, 50 histories x 50
-# particles, 10 sweeps, one history per group
-OFFICIAL = "S40H_t16_i4_l8_k50m50"
+# image padding 4, latent padding 8, 40 slots per tile, 25 histories x 200
+# particles, 10 sweeps, one history per group, Poisson count prior
+OFFICIAL = "S40H_t16_i4_l8_k25m200_pois"
+FIRST_OFFICIAL = "S40H_t16_i4_l8_k50m50"  # binomial, until 2026-12-15
+
+# What the reported runs read (study.py looks these up): the prior and pixel
+# model with the target's local density and background (fit_local.py official),
+# the synthetic images (final_eval.py) and the target's dataset (target_eval.py).
+# The runs of 2026-12-11 to 12-14 read params_r, final_syn_<k> and
+# new_real_target under FIRST_OFFICIAL.
+PARAMS, SYNTHETIC, TARGET_DATA = "params_r_official", "rerun_syn", "rerun_real_target"
+# the target's prior, as fitted; target_eval.py checks it
+TARGET_PRIOR = dict(counts_rate=0.0327, flux_lower=0.2512, noise_c=0.0241)
 
 # light of stars fainter than the limit, in counts per pixel per star per
 # pixel above it (messier_shared/fit_local.py): the fitted slope, -1.4, is

@@ -18,10 +18,9 @@ each configuration next to its 80-slot result from the padding study, which
 is on different images (unpaired).
 
 Final evaluation (--study final): the chosen configuration (study.OFFICIAL) on
-32 held-out images from the same 40-slot prior (final_syn_<k>, seeds
-3000-3031). `watch` scores each run as it finishes and redraws the manuscript
-figures (results/figures/final_syn/ms_<config>_*.png, a detection map per
-image) and results/analysis/final/status.md, until every image is in.
+32 held-out images from its prior (study.SYNTHETIC_<k>, final_eval.py). `watch` scores each run as it finishes and redraws the manuscript
+figures (results/figures/<SYNTHETIC>/ms_<config>_*.png, a detection map per
+image) and results/analysis/<SYNTHETIC>/status.md, until every image is in.
 
 All region measures use 8x8 regions (the only size inside one tile for both
 tile sizes). Standard errors are bootstrap over images, with the same
@@ -47,7 +46,7 @@ from messier_shared import cluster  # noqa: E402
 from messier_shared import evaluate as ev  # noqa: E402
 from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
-from messier_shared.study import OFFICIAL  # noqa: E402
+from messier_shared.study import FIRST_OFFICIAL, OFFICIAL, SYNTHETIC  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 RUNS = os.path.join(HERE, "results", "runs")
@@ -94,9 +93,9 @@ def use(study):
         CONFIGS, CURRENT, REFERENCE = SLOT_CONFIGS, None, "S40_t16_i4_l8"
     if study == "final":
         global IMAGES, MAPS
-        STUDY, PREFIX = "final", "final_syn"
-        OUT = os.path.join(HERE, "results", "analysis", "final")
-        FIGS = os.path.join(HERE, "results", "figures", "final_syn")
+        STUDY, PREFIX = "final", SYNTHETIC
+        OUT = os.path.join(HERE, "results", "analysis", SYNTHETIC)
+        FIGS = os.path.join(HERE, "results", "figures", SYNTHETIC)
         CONFIGS, CURRENT, REFERENCE = [OFFICIAL], None, OFFICIAL
         IMAGES = list(range(32))
         MAPS = tuple(IMAGES)
@@ -105,7 +104,7 @@ def use(study):
         STUDY, PREFIX = "settings", "final_syn"
         OUT = os.path.join(HERE, "results", "analysis", "final")
         FIGS = os.path.join(HERE, "results", "figures", "final_syn")
-        CONFIGS, CURRENT, REFERENCE = list(SETTINGS), None, OFFICIAL
+        CONFIGS, CURRENT, REFERENCE = list(SETTINGS), None, FIRST_OFFICIAL
         IMAGES = list(range(32))
         MAPS = ()
 
@@ -278,7 +277,7 @@ def table(figure=True, paper=None):
 
     # --- selection rule
     cand = [c for c in names if c != CURRENT]
-    title = {"padding": "Padding study", "slots": "Slot study (40 slots per 16x16 core, images from the 40-slot prior)", "final": "Final evaluation (held-out images from the 40-slot prior)", "settings": "Image padding and sweeps at 50 x 50 (held-out images from the 40-slot prior)"}[STUDY]  # fmt: skip
+    title = {"padding": "Padding study", "slots": "Slot study (40 slots per 16x16 core, images from the 40-slot prior)", "final": "Final evaluation (held-out images from the prior)", "settings": "Image padding and sweeps at 50 x 50 (held-out images from the 40-slot prior)"}[STUDY]  # fmt: skip
     step1 = [c for c in cand if all(abs(es(c, k)[0]) <= 2 * es(c, k)[1] for k in ("bias_edge", "bias_interior"))]  # fmt: skip
     step2 = []
     for c in step1:

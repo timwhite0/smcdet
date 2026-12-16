@@ -2,7 +2,7 @@
 """Final evaluation of the chosen configuration (study.CONFIGS[CONFIG]):
 32 held-out synthetic images and the two real development regions.
 
-    final_eval.py generate                 the images final_syn_<k> (seeds 3000 + k),
+    final_eval.py generate                 the images <study.SYNTHETIC>_<k> (seeds 8000 + k),
                                            from the 40-slot prior out to 12 pixels
     final_eval.py build-dev                the development windows' datasets
                                            new_real_<window>
@@ -31,8 +31,9 @@ HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTE
 SHARED = os.path.dirname(os.path.abspath(__file__))
 from messier_shared import study  # noqa: E402
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import PARAMS, SYNTHETIC  # noqa: E402
 
-NUM, SEED0, SHAPE = 32, 3000, (64, 64)
+NUM, SEED0, SHAPE = 32, 8000, (64, 64)  # final_syn_<k>: seeds 3000 + k
 # the images are drawn from the slot prior of the official configuration
 # (10 / 64 slots per square pixel for M71), reaching 12 pixels beyond the image
 SLOT_DENSITY = study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY)
@@ -41,14 +42,15 @@ DEV = ("new_real_dense", "new_real_sparse")
 
 
 def generate():
-    params = load_params("params_r")
+    params = load_params(PARAMS)
+    count_prior = study.CONFIGS[CONFIG].get("count_prior", "binomial")
     H, W = SHAPE
     inside = []
     for k in range(NUM):
-        name = f"final_syn_{k}"
+        name = f"{SYNTHETIC}_{k}"
         if os.path.exists(os.path.join(rd.OUT, f"{name}.pt")):
             raise SystemExit(f"{name} exists; not overwriting")
-        d = rd.build_synthetic(name, SEED0 + k, shape=SHAPE, slot_density=SLOT_DENSITY, latent_pad=LATENT_PAD)  # fmt: skip
+        d = rd.build_synthetic(name, SEED0 + k, shape=SHAPE, params_name=PARAMS, slot_density=SLOT_DENSITY, latent_pad=LATENT_PAD, count_prior=count_prior)  # fmt: skip
         t = torch.as_tensor(d["truths"]["law"]["locs"])
         inside.append(int(((t >= 0) & (t < torch.tensor([H, W]))).all(1).sum()))
     n = torch.tensor(inside, dtype=torch.float64)
@@ -73,7 +75,7 @@ def build_dev(prefix="new_real_"):
 def launch(gpus, dev_gpus):
     logs = os.path.join(HERE, "logs")
     os.makedirs(logs, exist_ok=True)
-    jobs = [(g, [f"final_syn_{k}" for k in range(j, NUM, len(gpus))], f"final_syn_gpu{g}", CONFIG) for j, g in enumerate(gpus)]  # fmt: skip
+    jobs = [(g, [f"{SYNTHETIC}_{k}" for k in range(j, NUM, len(gpus))], f"{SYNTHETIC}_gpu{g}", CONFIG) for j, g in enumerate(gpus)]  # fmt: skip
     # a development region runs with its own configuration if it has one
     jobs += [(g, [name], f"final_{name}", study.region_config(name[len("new_real_"):])) for g, name in zip(dev_gpus, DEV)]  # fmt: skip
     for g, names, tag, config in jobs:

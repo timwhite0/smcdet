@@ -4,8 +4,11 @@
     target_eval.py test-build    rebuild the dense development dataset through
                                  the same code path under a temporary name and
                                  compare it with the one on disk (must be equal)
-    target_eval.py build         prepare the target for the new model
-                                 (data/datasets/new_real_target.pt); refuses to
+    target_eval.py build         prepare the target (data/datasets/
+                                 new_real_target.pt) if it is not there, then
+                                 write study.TARGET_DATA: the same pixels,
+                                 masks and fixed light with the density and
+                                 background of study.PARAMS; refuses to
                                  overwrite
     target_eval.py check         checks of the inputs (no sampler output)
     target_eval.py launch --gpu G  run the chosen configuration, one seed
@@ -35,8 +38,10 @@ from messier_shared.common import load_params  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 SHARED = os.path.dirname(os.path.abspath(__file__))
-NAME = "new_real_target"
+PREPARED = "new_real_target"  # with the field-wide prior and background
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import PARAMS  # noqa: E402
+from messier_shared.study import TARGET_DATA as NAME  # noqa: E402
 
 DEV = ("new_real_dense", "new_real_sparse")
 # the prior the target's must equal (the cluster's TARGET_PRIOR; default M71's)
@@ -110,7 +115,15 @@ def build():
     if os.path.exists(path(NAME)):
         raise SystemExit(f"{path(NAME)} exists; not overwriting")
     before = {n: md5(path(n)) for n in DEV}
-    d = rd.build_new(NAME, rg.TEST, allow_target=True)
+    if not os.path.exists(path(PREPARED)):
+        rd.build_new(PREPARED, rg.TEST, allow_target=True)
+    src = load(PREPARED)
+    level = float(load_params(PARAMS)["background"])
+    d = dict(src, name=NAME, params=PARAMS, params_override=dict(src["params_override"], background=level))  # fmt: skip
+    rd._save(d, NAME)
+    changed = same(src, load(NAME))
+    print("differs from the prepared target in", changed)
+    assert set(changed) == {"/name", "/params", "/params_override/background"}
     assert before == {n: md5(path(n)) for n in DEV}
     print(f"built {NAME}: rect {d['rect']}, image {tuple(d['image'].shape)}; development datasets unchanged")  # fmt: skip
 
@@ -156,8 +169,11 @@ def check():
     for n, e in dev.items():
         report(f"settings equal to {n}", all(d[k] == e[k] for k in keys) and set(d) == set(e) and list(d["params_override"]) == ["background"], ", ".join(f"{k}={d[k]}" for k in keys))  # fmt: skip
         report(f"prior file of {n} as designed", e["params"] == prior_name(n), e["params"])  # fmt: skip
-    report("prior file of the target", d["params"] == "params_r", d["params"])
-    p = load_params(d["params"])
+    report("prior file of the target", d["params"] == PARAMS, d["params"])
+    p, p0 = load_params(d["params"]), load_params("params_r")
+    moved = same(p0, p)
+    report("only the density and background differ from params_r", set(moved) <= {"/counts_rate", "/background"}, ", ".join(moved))  # fmt: skip
+    report("the dataset's background is the parameter file's", d["params_override"]["background"] == float(p["background"]), f"{p['background']:.3f}")  # fmt: skip
     report("prior as in the plan", all(abs(p[k] - v) < 1e-4 for k, v in PLAN.items()), f"density {p['counts_rate']:.5f}, flux limit {p['flux_lower']:.4f}, noise term {p['noise_c']:.4f}")  # fmt: skip
     report("image and fixed light finite", bool(torch.isfinite(d["image"]).all() and torch.isfinite(d["fixed_light"]).all()))  # fmt: skip
     report("masks and fixed light have the image's shape", d["valid"].shape == d["image"].shape == d["fixed_light"].shape and d["valid"].dtype == torch.bool)  # fmt: skip
@@ -180,7 +196,7 @@ def check():
         print(f"{k:22s}{a[k]:12.4f}" + "".join(f"{b[n][k]:18.4f}" for n in b))
     lo = {k: min(b[n][k] for n in b) for k in a if k != "shape"}
     hi = {k: max(b[n][k] for n in b) for k in a if k != "shape"}
-    report("background level within 2% of the development regions'", lo["level"] * 0.98 <= a["level"] <= hi["level"] * 1.02)  # fmt: skip
+    report("prepared background level within 2% of the development regions'", lo["level"] * 0.98 <= load(PREPARED)["params_override"]["background"] <= hi["level"] * 1.02)  # fmt: skip
     report("masked fraction no more than twice the development regions' largest", a["masked"] <= 2 * hi["masked"], f"{a['masked']:.4f}")  # fmt: skip
     report("catalog density of the target between the two development regions' (the design)", lo["truth_law_density"] <= a["truth_law_density"] <= hi["truth_law_density"], f"{a['truth_law_density']:.4f}")  # fmt: skip
     print("ALL CHECKS PASSED" if ok else "SOME CHECKS FAILED")

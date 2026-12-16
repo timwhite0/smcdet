@@ -49,6 +49,7 @@ FIGS = os.path.join(HERE, "results", "figures", "manuscript")
 NAME = cluster.field().NAME  # "M71"; figure files are named m71_*
 TAG = NAME.lower()
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
+from messier_shared.study import PARAMS, SYNTHETIC, TARGET_DATA  # noqa: E402
 
 INK, GREY, BLUE, ORANGE = "#33373d", "#666666", "#2f6fb0", "#c8642a"
 TILE = 16
@@ -147,7 +148,7 @@ def maps(synthetic_image=0):
     rects = None if regions is None else [(a - r0, b - r0, c - c0, e - c0) for a, b, c, e in regions]  # fmt: skip
     synth = f"{TAG}_synth_map"
     labels = getattr(field, "MAP_LABELS", None)
-    for run, name, rr, lab in ((f"final_syn_{synthetic_image}_{CONFIG}_s0", synth, None, None), (f"new_real_target_{CONFIG}_s0", f"{TAG}_target_map", rects, labels)):  # fmt: skip
+    for run, name, rr, lab in ((f"{SYNTHETIC}_{synthetic_image}_{CONFIG}_s0", synth, None, None), (f"{TARGET_DATA}_{CONFIG}_s0", f"{TAG}_target_map", rects, labels)):  # fmt: skip
         if not os.path.exists(cluster.results("runs", run + ".pt")):
             print("no run yet for", name)
             continue
@@ -178,10 +179,10 @@ def main_figures():
 
     ps.use("final")
     ps.score(CONFIG)  # from the cache of per-image metrics; redraws
-    tag = "target_official"
-    subprocess.run([sys.executable, os.path.join(SHARED, "real_eval.py"), f"new_real_target_{CONFIG}_s0", "--name", f"{tag}_law", "--truth", "law", "--no-maps"], check=True)  # fmt: skip
+    tag = TARGET_DATA
+    subprocess.run([sys.executable, os.path.join(SHARED, "real_eval.py"), f"{TARGET_DATA}_{CONFIG}_s0", "--name", f"{tag}_law", "--truth", "law", "--no-maps"], check=True)  # fmt: skip
     for kind in ("counts", "coverage", "matching", "magbins"):
-        shutil.copyfile(os.path.join(HERE, "results", "figures", "final_syn", f"ms_{CONFIG}_{kind}.png"), os.path.join(FIGS, f"{TAG}_synth_{kind}.png"))  # fmt: skip
+        shutil.copyfile(os.path.join(HERE, "results", "figures", SYNTHETIC, f"ms_{CONFIG}_{kind}.png"), os.path.join(FIGS, f"{TAG}_synth_{kind}.png"))  # fmt: skip
         shutil.copyfile(os.path.join(HERE, "results", "figures", "real", f"ms_{tag}_law_{kind}.png"), os.path.join(FIGS, f"{TAG}_target_{kind}.png"))  # fmt: skip
     print(
         f"wrote {TAG}_synth_* and {TAG}_target_* (counts, coverage, matching, magbins)"
@@ -212,7 +213,7 @@ def residuals(d, params, drop=None):
 
 
 def priorpred(num=20, seed=500):
-    d = torch.load(os.path.join(rd.OUT, "new_real_target.pt"), map_location="cpu", weights_only=False)  # fmt: skip
+    d = torch.load(os.path.join(rd.OUT, f"{TARGET_DATA}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
     params = load_params(d["params"])
     lim = d["flux_lower_r"]
     image, valid = d["image"], d["valid"]
@@ -230,7 +231,7 @@ def priorpred(num=20, seed=500):
     real["f"] = tile_sums(t["locs"][det], t["flux"][det], (H, W))[ok]
     sim = dict(q=[], z=[], n=[], f=[])
     for k in range(num):
-        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, slot_density=study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY), latent_pad=12)  # fmt: skip
+        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, params_name=PARAMS, slot_density=study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY), latent_pad=12, count_prior=study.CONFIGS[CONFIG].get("count_prior", "binomial"))  # fmt: skip
         st = s["truths"]["law"]
         sim["q"].append(tiles(s["image"])[ok].quantile(q, dim=-1).numpy())
         sim["z"].append(residuals(s, params)[valid].numpy())
@@ -293,7 +294,7 @@ def fluxprior():
     from messier_shared import fit_prior as fp
     from smcdet.distributions import TruncatedBrokenPareto
 
-    p = load_params("params_r")
+    p = load_params(PARAMS)
     lower, upper = float(p["flux_lower"]), float(p["flux_upper"])
     locs_h, mags_h, _ = common.hubble_catalog()
     shape = common.frame_shape()
