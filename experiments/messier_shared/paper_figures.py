@@ -60,15 +60,23 @@ def style(ax):
     ax.tick_params(colors=GREY, labelsize=8)
 
 
-def _on_image(ax, d, rect):
-    """The image inside rect (rows r0:r1, columns c0:c1 of the dataset) in
-    grey with an arcsinh stretch, without axes."""
-    r0, r1, c0, c1 = rect
+def _stretch(d, rects):
+    """(level, scale, top) of the arcsinh stretch: one for all rects of a
+    figure, so that equal counts look the same in every panel."""
     img = d["image"].double().numpy()
     override = d.get("params_override") or {}
     level = float(override.get("background", np.median(img)))
     scale = 3 * np.sqrt(max(level, 1.0))
-    top = np.arcsinh(np.quantile(img[r0:r1, c0:c1] - level, 0.999) / scale)
+    pix = np.concatenate([img[r0:r1, c0:c1].ravel() for r0, r1, c0, c1 in rects])
+    return level, scale, np.arcsinh(np.quantile(pix - level, 0.999) / scale)
+
+
+def _on_image(ax, d, rect, stretch=None):
+    """The image inside rect (rows r0:r1, columns c0:c1 of the dataset) in
+    grey with an arcsinh stretch (default: the rect's own), without axes."""
+    r0, r1, c0, c1 = rect
+    img = d["image"].double().numpy()
+    level, scale, top = _stretch(d, [rect]) if stretch is None else stretch
     ax.imshow(np.arcsinh((img[r0:r1, c0:c1] - level) / scale), cmap="gray", vmin=-1.0, vmax=top, extent=(c0, c1, r1, r0), interpolation="nearest")  # fmt: skip
     ax.set_xlim(c0, c1)
     ax.set_ylim(r1, r0)
@@ -79,11 +87,50 @@ def _on_image(ax, d, rect):
         side.set_visible(False)
 
 
-def detection_map(run, path, rects=None, num_catalogs=300, width=11.0, row_labels=None):
-    """Detections on the image, one row per rectangle: the catalog's stars
-    (left, star markers) and the sources of num_catalogs posterior catalogs
-    (right, the same markers, translucent), both coloured and sized by flux on one
-    logarithmic scale.
+def _pick_catalogs(o, num, seed=0, distinct_histories=False):
+    """Indices of num catalogs at random (fixed seed). With
+    distinct_histories, from num different histories: catalog n belongs to
+    history n // M (smcdet.checkerboard keeps a history's M particles
+    together), and catalogs of one history share the tiles of earlier colours."""
+    gen = torch.Generator().manual_seed(seed)
+    n = o["num_catalogs"]
+    if not distinct_histories:
+        return torch.randperm(n, generator=gen)[:num]
+    M = int(o["config"]["per_group"])
+    hist = torch.randperm(n // M, generator=gen)[:num]
+    return hist * M + torch.randint(0, M, (num,), generator=gen)
+
+
+FADE_GAMMA = 1.5
+
+
+def _fade_cmap(name="Wistia", gamma=FADE_GAMMA, start=0.3):
+    """The upper part of a colour map (yellow to orange for Wistia) with an
+    alpha channel: opaque at the top of the scale, transparent at the faint
+    limit (alpha = t ** gamma, t the position on the logarithmic flux scale)."""
+    from matplotlib.colors import ListedColormap
+
+    rgba = plt.get_cmap(name)(np.linspace(start, 1, 256))
+    rgba[:, 3] = np.linspace(0, 1, 256) ** gamma
+    return ListedColormap(rgba)
+
+
+def detection_map(run, path, rects=None, num_catalogs=300, width=11.0, row_labels=None, style="overlay", seed=0):  # fmt: skip
+    """Detections on the image, one row per rectangle, with the catalog's
+    stars and posterior catalogs as star markers coloured and sized by flux on
+    one logarithmic scale.
+
+    style:
+      "overlay"  the catalog (left) and the sources of num_catalogs posterior
+                 catalogs (right, translucent)
+      "fade"     the same, but the colour map also sets the opacity: opaque at
+                 the top of the scale, transparent at the faint limit. The
+                 catalog's stars have the colour bar's opacity; each posterior
+                 source has it times the overlay's opacity (as in "overlay")
+      "samples"  the catalog and three posterior catalogs, each on its own
+                 panel and opaque, drawn at random from three different
+                 histories; a figure of one rectangle is two by two, of
+                 several one row of four per rectangle
     rects: rows and columns of the dataset (default the whole image); they
     must have one shape. Marker sizes follow the number of stars shown."""
     from matplotlib.colors import LogNorm
@@ -95,22 +142,25 @@ def detection_map(run, path, rects=None, num_catalogs=300, width=11.0, row_label
     assert len({(r[1] - r[0], r[3] - r[2]) for r in rects}) == 1, rects
     assert all(0 <= r[0] < r[1] <= H and 0 <= r[2] < r[3] <= W for r in rects), rects
     norm = LogNorm(vmin=float(d["flux_lower_r"]), vmax=float(o["true_fluxes"].quantile(0.99)), clip=True)  # fmt: skip
-    pick = torch.zeros(o["num_catalogs"], dtype=torch.bool)
-    gen = torch.Generator().manual_seed(0)
-    pick[torch.randperm(o["num_catalogs"], generator=gen)[:num_catalogs]] = True
-    pick = pick[o["cat"].long()]
+    cat = o["cat"].long()
+    samples = style == "samples"
+    chosen = _pick_catalogs(o, 3 if samples else num_catalogs, seed, distinct_histories=samples)  # fmt: skip
 
     def inside(locs, r):
         return (locs[:, 0] >= r[0]) & (locs[:, 0] < r[1]) & (locs[:, 1] >= r[2]) & (locs[:, 1] < r[3])  # fmt: skip
 
     h, w = rects[0][1] - rects[0][0], rects[0][3] - rects[0][2]
-    fig, axes = plt.subplots(len(rects), 2, figsize=(width, width * len(rects) * h / (2 * w) * 0.94 + 0.3), constrained_layout=True, squeeze=False)  # fmt: skip
+    if samples:  # the catalog, then the three samples, in every row
+        nr, nc = len(rects), 4
+    else:
+        nr, nc = len(rects), 2
+    panel = width / nc
+    fig, axes = plt.subplots(nr, nc, figsize=(width, panel * nr * h / w * 0.94 + 0.3 + 0.25 * samples * nr), constrained_layout=True, squeeze=False)  # fmt: skip
     # marker areas (points^2) from the room each star has in a panel
-    room = (width * 72 / 2) ** 2 / max(max(int(inside(o["true_locs"], r).sum()) for r in rects), 1)  # fmt: skip
-    star = float(np.clip(0.30 * room, 14, 110))
-    # posterior samples: the catalog's marker and sizes, translucent
-    alpha = float(np.clip(room / 10000, 0.015, 0.04))  # fainter where denser
+    room = (panel * 72) ** 2 / max(max(int(inside(o["true_locs"], r).sum()) for r in rects), 1)  # fmt: skip
+    star = float(np.clip((0.10 if samples else 0.30) * room, 14, 110))
     lo, hi = np.log(norm.vmin), np.log(norm.vmax)
+    cmap = _fade_cmap() if style == "fade" else plt.get_cmap("Wistia")
 
     def grow(flux):
         """Marker area relative to the base: 0.4 at the faint limit, 2.5 at
@@ -118,42 +168,111 @@ def detection_map(run, path, rects=None, num_catalogs=300, width=11.0, row_label
         t = ((torch.log(flux.double().clamp(min=1e-12)) - lo) / (hi - lo)).clamp(0, 1)
         return 0.4 + 2.1 * t
 
-    for (left, right), r in zip(axes, rects):
-        _on_image(left, d, r)
-        _on_image(right, d, r)
-        k = inside(o["true_locs"], r)
-        sc = left.scatter(o["true_locs"][k, 1], o["true_locs"][k, 0], c=o["true_fluxes"][k], cmap="Wistia", norm=norm, s=star * grow(o["true_fluxes"][k]), marker="*", edgecolors="black", linewidths=0.5)  # fmt: skip
-        k = pick & inside(o["locs"], r)
-        right.scatter(o["locs"][k, 1], o["locs"][k, 0], c=o["fluxes"][k], cmap="Wistia", norm=norm, s=star * grow(o["fluxes"][k]), marker="*", alpha=alpha, linewidths=0, rasterized=True)  # fmt: skip
+    def draw(ax, locs, flux, **kw):
+        return ax.scatter(locs[:, 1], locs[:, 0], c=flux, cmap=cmap, norm=norm, s=star * grow(flux), marker="*", **kw)  # fmt: skip
+
+    def draw_faded(ax, locs, flux, alpha):
+        """Each source at the colour bar's opacity times alpha."""
+        rgba = cmap(norm(flux.numpy()))
+        rgba[:, 3] *= alpha
+        ax.scatter(locs[:, 1], locs[:, 0], c=rgba, s=star * grow(flux), marker="*", linewidths=0, rasterized=True)  # fmt: skip
+
     truth_name = "Hubble catalog" if d.get("world") is None else "True catalog"
-    axes[0, 0].set_title(truth_name, fontsize=11)
-    axes[0, 1].set_title(f"{num_catalogs} posterior catalogs", fontsize=11)
-    if row_labels is not None:
-        for (left, _), label in zip(axes, row_labels, strict=True):
-            left.set_ylabel(label, fontsize=11)
+    edge = dict(edgecolors="black", linewidths=0.5)
+    stretch = _stretch(d, rects) if samples else None
+    if samples:
+        cells = list(axes)
+        for row, r in zip(cells, rects):
+            for ax in row:
+                _on_image(ax, d, r, stretch)
+            k = inside(o["true_locs"], r)
+            sc = draw(row[0], o["true_locs"][k], o["true_fluxes"][k], **edge)
+            row[0].set_title(f"{truth_name} ({int(k.sum())})", fontsize=10)
+            for j, c in enumerate(chosen.tolist()):
+                k = (cat == c) & inside(o["locs"], r)
+                draw(row[j + 1], o["locs"][k], o["fluxes"][k], **edge)
+                row[j + 1].set_title(f"Posterior sample {j + 1} ({int(k.sum())})", fontsize=10)  # fmt: skip
+        if row_labels is not None:
+            for row, label in zip(cells, row_labels, strict=True):
+                row[0].set_ylabel(label, fontsize=11)
+    else:
+        pick = torch.zeros(o["num_catalogs"], dtype=torch.bool)
+        pick[chosen] = True
+        pick = pick[cat]
+        alpha = float(np.clip(room / 10000, 0.015, 0.04))  # fainter where denser
+        for (left, right), r in zip(axes, rects):
+            _on_image(left, d, r)
+            _on_image(right, d, r)
+            k = inside(o["true_locs"], r)
+            if style == "fade":
+                sc = draw(left, o["true_locs"][k], o["true_fluxes"][k], linewidths=0)
+                k = pick & inside(o["locs"], r)
+                draw_faded(right, o["locs"][k], o["fluxes"][k], 1.5 * alpha)
+            else:
+                sc = draw(left, o["true_locs"][k], o["true_fluxes"][k], **edge)
+                k = pick & inside(o["locs"], r)
+                draw(right, o["locs"][k], o["fluxes"][k], alpha=alpha, linewidths=0, rasterized=True)  # fmt: skip
+        axes[0, 0].set_title(truth_name, fontsize=11)
+        axes[0, 1].set_title(f"{num_catalogs} posterior catalogs", fontsize=11)
+        if row_labels is not None:
+            for (left, _), label in zip(axes, row_labels, strict=True):
+                left.set_ylabel(label, fontsize=11)
     cb = fig.colorbar(sc, ax=axes.ravel().tolist(), fraction=0.025, pad=0.01, shrink=0.8)  # fmt: skip
     cb.set_label("flux (nanomaggies)", fontsize=9)
     cb.ax.tick_params(labelsize=8)
+    if style == "fade":  # the opacity shows against the image's dark background
+        cb.ax.set_facecolor("#3c3c3c")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fig.savefig(path, dpi=170)
     plt.close(fig)
 
 
+def random_cutouts(run, size=16, num=3, seed=0):
+    """num size x size squares of a run's image at random (fixed seed), with
+    no masked pixel and no overlap: (rects in the image's rows and columns,
+    labels in the frame's rows and columns, or the image's for a synthetic one)."""
+    o, d = me.load(run)
+    H, W = o["shape"]
+    valid = d["valid"].numpy() if "valid" in d else np.ones((H, W), bool)
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(10000):
+        a, b = int(rng.integers(0, H - size + 1)), int(rng.integers(0, W - size + 1))
+        r = (a, a + size, b, b + size)
+        if valid[r[0] : r[1], r[2] : r[3]].all() and all(abs(a - q[0]) >= size or abs(b - q[2]) >= size for q in out):  # fmt: skip
+            out.append(r)
+        if len(out) == num:
+            break
+    assert len(out) == num, "too few unmasked squares"
+    out.sort()
+    r0, c0 = (d["rect"][0], d["rect"][2]) if d.get("rect") is not None else (0, 0)
+    labels = [f"rows {a + r0}-{b + r0}\ncols {c + c0}-{e + c0}" for a, b, c, e in out]
+    return out, labels
+
+
+def cutout_maps(runs, out, size=16, num=3, seed=0):
+    """Detection maps ("samples" style) of num random size x size cutouts of
+    each named run: runs is a list of (run, figure name)."""
+    for run, name in runs:
+        rects, labels = random_cutouts(run, size, num, seed)
+        path = os.path.join(out, f"{name}_cutouts.png")
+        detection_map(run, path, rects, row_labels=labels, style="samples")
+        print("wrote", path, rects)
+
+
 def maps(synthetic_image=0):
-    """<cluster>_synth_map.png and <cluster>_target_map.png. The target's map shows the cluster's MAP_REGIONS
-    (frame rows and columns of unmasked parts of the target), if it sets them."""
-    field = cluster.field()
-    r0, _, c0, _ = cluster.target()
-    regions = getattr(field, "MAP_REGIONS", None)
-    rects = None if regions is None else [(a - r0, b - r0, c - c0, e - c0) for a, b, c, e in regions]  # fmt: skip
+    """<cluster>_synth_map.png and <cluster>_target_map.png: three random
+    16 x 16 cutouts of synthetic image synthetic_image and of the target (no
+    masked pixel), each with the catalog and three posterior catalogs drawn
+    from three different histories (detection_map, style "samples")."""
     synth = f"{TAG}_synth_map"
-    labels = getattr(field, "MAP_LABELS", None)
-    for run, name, rr, lab in ((f"{SYNTHETIC}_{synthetic_image}_{CONFIG}_s0", synth, None, None), (f"{TARGET_DATA}_{CONFIG}_s0", f"{TAG}_target_map", rects, labels)):  # fmt: skip
+    for run, name in ((f"{SYNTHETIC}_{synthetic_image}_{CONFIG}_s0", synth), (f"{TARGET_DATA}_{CONFIG}_s0", f"{TAG}_target_map")):  # fmt: skip
         if not os.path.exists(cluster.results("runs", run + ".pt")):
             print("no run yet for", name)
             continue
-        detection_map(run, os.path.join(FIGS, f"{name}.png"), rr, row_labels=lab)
-        print("wrote", name)
+        rects, labels = random_cutouts(run)
+        detection_map(run, os.path.join(FIGS, f"{name}.png"), rects, row_labels=labels, style="samples")  # fmt: skip
+        print("wrote", name, rects)
 
 
 def tiling():
