@@ -350,7 +350,6 @@ def for_runner(d):
 # every star beyond its PSF patch and the light of the saturated stars. It is
 # computed from the image itself, without the catalog.
 PAD = 170  # surroundings needed for the wings, pixels
-SAT_CORE, BAD_GROW = 10, 2  # as in the analysis the model was fitted on
 
 
 def patch_radius():
@@ -443,13 +442,13 @@ def new_prep(
 
     Returns (valid [H, W] bool, fixed light [H, W] above the background level,
     background level, parts)."""
-    from scipy import ndimage, signal
+    from scipy import signal
 
     Hp, Wp = image.shape
     inner = (slice(pad, Hp - pad), slice(pad, Wp - pad))
     level = float(np.median(sky[inner]) + model["background_offset"])
     B = level + (sky - np.median(sky[inner]))
-    valid = ~ndimage.binary_dilation(sat, iterations=SAT_CORE) & ~ndimage.binary_dilation(bad, iterations=BAD_GROW)  # fmt: skip
+    valid = ~rg.masked(sat, bad)  # as in the fits of the model
     satl = np.zeros((Hp, Wp))
     if sat_locs is not None and len(sat_locs):
         near = (sat_locs[:, 0] > -pad) & (sat_locs[:, 0] < Hp + pad) & (sat_locs[:, 1] > -pad) & (sat_locs[:, 1] < Wp + pad)  # fmt: skip

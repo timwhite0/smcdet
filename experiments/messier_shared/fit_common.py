@@ -18,8 +18,6 @@ from messier_shared import pixfit as pf
 from messier_shared import sdss
 from messier_shared import truth
 
-SAT_CORE = 10  # px around the pipeline's SATUR pixels dropped from every fit
-BAD_GROW = 2  # px by which INTERP and CR pixels are grown
 FREE_V, SHIFT_V = 21.0, 19.0  # stars brighter than these get a free flux / position
 GROUP_EDGES = [
     21,
@@ -112,8 +110,7 @@ def load(uncatalogued=True):
     sat = sdss.load_fpm("SATUR")
     bad = sdss.load_fpm("INTERP") | sdss.load_fpm("CR")
     out = rg.outside()
-    sat_core = ndimage.binary_dilation(sat, iterations=SAT_CORE)
-    pix = out & ~sat_core & ~ndimage.binary_dilation(bad, iterations=BAD_GROW)
+    pix = out & ~rg.masked(sat, bad)
     rg.check_allowed(pix)
     cat = ph.hubble_full()
     locs = cat["locs"]

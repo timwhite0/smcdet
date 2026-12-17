@@ -34,6 +34,12 @@ from messier_shared.common import frame_shape, hubble_catalog
 GAP = 20
 EDGE = 16  # distance kept from the edge of Hubble coverage
 BLOCK = 64
+# Pixels no fit and no sampler run uses: those within SAT_MASK steps (along
+# rows or columns, so a diamond) of a pixel the pipeline flags as saturated,
+# and those within BAD_GROW steps of an interpolated or cosmic-ray pixel. A
+# cluster's field.py may set its own SAT_MASK.
+SAT_MASK = 10
+BAD_GROW = 2
 
 
 def __getattr__(name):
@@ -43,6 +49,19 @@ def __getattr__(name):
     if name in ("DEV_DENSE", "DEV_SPARSE"):
         return tuple(cluster.field().DEV[name[4:].lower()])
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def sat_mask():
+    """Steps by which the saturated pixels are grown (the cluster's SAT_MASK)."""
+    return getattr(cluster.field(), "SAT_MASK", SAT_MASK)
+
+
+def masked(sat, bad):
+    """Boolean, the shape of the flags: the masked pixels, given the
+    pipeline's SATUR and INTERP | CR flags. The one definition used by the
+    model fits (fit_common.py) and by the sampler's preparation
+    (regions_data.py)."""
+    return ndimage.binary_dilation(sat, iterations=sat_mask()) | ndimage.binary_dilation(bad, iterations=BAD_GROW)  # fmt: skip
 
 
 def footprint():
