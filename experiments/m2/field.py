@@ -63,8 +63,13 @@ FIRST_OFFICIAL = "S128H_t16_i4_l8_k50m50"  # binomial, until 2026-12-15
 # model with the target's local density and background (fit_local.py official),
 # the synthetic images (final_eval.py) and the target's dataset (target_eval.py).
 # The runs of 2026-12-11 to 12-14 read params_r, final_syn_<k> and
-# new_real_target under FIRST_OFFICIAL.
-PARAMS, SYNTHETIC, TARGET_DATA = "params_r_official", "rerun_syn", "rerun_real_target"
+# new_real_target under FIRST_OFFICIAL; those of 2026-12-15 and 12-16 read
+# params_r_official, rerun_syn_<k> and rerun_real_target.
+PARAMS, SYNTHETIC, TARGET_DATA = "params_refit_official", "refit_syn", "refit_real_target"  # fmt: skip
+# The rerun of 2026-12-17 (the preparation's light on masked pixels; the
+# model and the field-wide prior are as fitted before, so PRIOR_PARAMS stays
+# params_r) writes its other files under these names (messier_shared/cluster.py).
+TARGET_PREPARED, DEV_PREFIX, SEMI_DATA = "refit_prepared_target", "refit_real_", "refit_semi_target"  # fmt: skip
 # region of the count confusion matrix: 4 x 4 pixels hold about as many of
 # M2's stars (3.4 expected) as 8 x 8 hold of M71's (2.2)
 COUNT_REGION = 4
