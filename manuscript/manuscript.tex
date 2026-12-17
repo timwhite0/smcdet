@@ -298,8 +298,8 @@ Birth-death MCMC (BDMCMC) \citep{stephens2000bayesian, shi2002birth} and reversi
 \begin{stubnote}
     \item Images and catalogs: an $H{\times}W$-pixel image $x$; a catalog as a fixed number of source slots, each with a location and a flux; a slot is ``off'' when its flux is exactly zero (spike-and-slab), so the number of sources is random while the dimension is fixed.
     \item Prior: the number of sources is Poisson, with mean set by the source density and truncated at the number of slots; given the number, every set of that many slots is equally likely to be on; locations uniform within a slot's cell; fluxes from a truncated two-segment power law.
-    \item Likelihood: Gaussian pixel intensities; expected intensity = constant background + fixed light + sum of flux times point spread function (PSF); tabulated empirical PSF; variance from the instrument (gain, dark variance) plus a term proportional to the squared star light.
-    \item Fixed light and masks: light of saturated stars and light beyond each star's PSF patch enter as a known image; flagged pixels are excluded from the likelihood.
+    \item Likelihood: Gaussian pixel intensities; expected intensity = constant background + fixed light + sum of flux times point spread function (PSF); tabulated empirical PSF (for M71, its core changes with the star's row in the SDSS frame); variance from the instrument (gain, dark variance) plus a term proportional to the squared star light.
+    \item Fixed light and masks: light of saturated stars and light beyond each star's PSF patch enter as a known image; pixels flagged by the SDSS pipeline are excluded from the likelihood, together with the pixels within 20 (M71) or 10 (M2) pixels of a saturated pixel.
     \item Sources just outside the image: latent padding.
     \item Notation shared with \autoref{smc:sar}: $x$ for the image and $z$ for the latent variables (the locations and fluxes of all slots).
     \item The paragraph below is from the previous draft and describes a model that is no longer used (latent variables indexed by the source count $s$, a variance linear in the expected intensity, the six-parameter SDSS PSF); it is to be replaced by the text outlined above.
@@ -542,12 +542,12 @@ Fraction of the target region masked & -- & -- \\
 
 \begin{stubnote}
     \item Ground truth: conversion of Hubble magnitudes to SDSS $r$, fitted for each cluster (\autoref{fig:appdx:conversion}); two versions of the conversion; stars the SDSS pipeline flags as saturated.
-    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}).
+    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}). For M71 the core of the PSF changes with the star's row in the SDSS frame (\citealt{an2008galactic} report variations of about 2\% along the scan direction in these data): three small changes of its shape (widths along rows and columns, and a tilt), each quadratic in the row, fitted after the single PSF. On pixels outside the target held out from the fit, it predicts better than the single PSF in both halves of the analysis pixels (gain in log-likelihood per 1{,}000 pixels: 17.9, standard error 2.0, and 10.0, standard error 5.0). The row dependence was first seen in diagnostics of the target's posterior and then fitted outside the target.
     \item Prior: flux distribution fitted to the converted Hubble catalog (\autoref{fig:appdx:fluxprior}); source density fitted for each target region, from the stars around it (within 60 pixels, and outside the 20-pixel margin) and, for M2, at the target's distances from the cluster center.
-    \item Background: the sky level of the SDSS pipeline plus a fitted offset; for M2, also a term proportional to the source density, for the light of stars fainter than the limit. The same term was indistinguishable from zero for M71 and is left out.
-    \item Masked pixels and fixed light: saturated stars and their surroundings are masked; the light of saturated stars and the light beyond each star's PSF patch enter as a known image.
+    \item Background: the sky level of the SDSS pipeline plus a fitted offset; for M2, also a term proportional to the source density, for the light of stars fainter than the limit. For M71 the fitted term is negative, which the light of stars cannot be, and predicts the background of held-out squares no better than no term, so it is left out.
+    \item Masked pixels and fixed light: saturated stars and their surroundings are masked (pixels within 20 pixels of a saturated pixel for M71, 10 for M2; for M71, 10 left the model over-predicting the light just outside the masks, and 20 is twice that, not tuned); the light of saturated stars and the light beyond each star's PSF patch enter as a known image. The latter is computed from the image itself, from every pixel with valid counts, masked or not; the light of stars on pixels without valid counts, near the saturated stars, is estimated from the pixels around them. This recovers most but not all of that light in M2, where the saturated stars sit among many fainter ones: on simulated images outside the target the estimate is too low by 0.4 to 1.4 counts per pixel, against 1.4 to 5.0 when masked pixels counted as zero. For M71 the error is below 0.1.
     \item Fitted values for both clusters (\autoref{tab:params}).
-    \item What differs between the clusters, and why: the radius of the PSF patch (16 pixels for M71, 8 for M2, chosen on M2's synthetic images for speed; \autoref{smc:samplersettings}); the number of slots per tile; the density term of M2's background; for M2, where the density varies steeply with distance from the cluster center, a source density that accounts for that distance. The faint limit ($r = 24$) is the same.
+    \item What differs between the clusters, and why: the width of the mask around saturated pixels and the row-dependent PSF (M71 only); the radius of the PSF patch (16 pixels for M71, 8 for M2, chosen on M2's synthetic images for speed; \autoref{smc:samplersettings}); the number of slots per tile; the density term of M2's background; for M2, where the density varies steeply with distance from the cluster center, a source density that accounts for that distance. The faint limit ($r = 24$) is the same.
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -585,9 +585,9 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 
 \begin{stubnote}
     \item Settings common to both clusters: $16{\times}16$-pixel tiles, image padding of 4 pixels, latent padding of 8 pixels, $K = 25$ histories and $M = 200$ particles per history (5{,}000 catalogs), 10 Metropolis--Hastings sweeps per tempering step, one history drawn from each group.
-    \item Settings that differ: 40 source slots per tile and a PSF patch radius of 16 pixels for M71; 128 slots per tile and a patch radius of 8 pixels for M2. In every run the slots were sufficient: the fullest tile of any catalog had 27 of 40 slots on for M71 and 106 of 128 for M2. (Slots belong to cells, the parts of a tile; a cell had all of its slots on in at most 0.14\% of a tile's draws.)
+    \item Settings that differ: 40 source slots per tile and a PSF patch radius of 16 pixels for M71; 128 slots per tile and a patch radius of 8 pixels for M2. In every run the slots were sufficient: the fullest interior tile of any catalog held 24 sources for M71 and 94 for M2, and a cell had all of its slots on in at most 0.12\% of a tile's draws.
     \item How the settings were chosen (\autoref{smc:samplersettings}). M71: on synthetic images. M2: the patch radius and the number of slots were chosen before the target region was read.
-    \item To disclose: the target regions were run more than once, M71's six times and M2's twice, and the results reported are those of the last run of each. For M71, the particle split, the rule for drawing histories, the image padding, and the number of sweeps were varied over the first five runs. Before the last run of both clusters, and after the earlier target results had been seen, the count prior was changed from binomial to Poisson, the source density was refitted around each target, the density term was added to M2's background, and the particle split was changed from $K = M = 50$ to $K = 25$, $M = 200$. The last runs' settings were fixed before their results were seen.
+    \item To disclose: the target regions were run more than once, M71's seven times and M2's three times, and the results reported are those of the last run of each. For M71, the particle split, the rule for drawing histories, the image padding, and the number of sweeps were varied over the first five runs. Before the sixth run of M71 and the second of M2, and after the earlier target results had been seen, the count prior was changed from binomial to Poisson, the source density was refitted around each target, the density term was added to M2's background, and the particle split was changed from $K = M = 50$ to $K = 25$, $M = 200$. Before the last run of both clusters, again after the earlier results had been seen, the light beyond each star's PSF patch was computed from masked pixels with valid counts as well (\autoref{smc:data:fitting}), M2's density term was refitted accordingly, and for M71 the mask around saturated pixels was widened from 10 to 20 pixels, the PSF was made to depend on the row, and every parameter of its model and prior was refitted. Each change was prompted by diagnostics of the target's posterior and fitted outside the target. The last runs' settings were fixed before their results were seen.
     \item Evaluation criteria, defined once for both clusters: ratio of posterior to true source counts by magnitude; coverage of credible intervals for the count and the total flux of $8{\times}8$-pixel regions; precision, recall, and F1 score of individual detections; for the SDSS images, the treatment of masked pixels and of the uncertainty of the Hubble-to-SDSS conversion.
     \item Runtime on one GPU (NVIDIA RTX 2080 Ti) for both clusters (\autoref{tab:runtime}); why M2 costs more per pixel (the cost grows with the number of sources); set beside the runtimes reported by earlier work on M2. The tiles of one color of the M71 target region were sampled in two batches, one after the other, to fit in the GPU's memory.
 \end{stubnote}
@@ -601,10 +601,10 @@ We conduct two sets of experiments to assess the accuracy and calibration of the
 \toprule
 Cluster & Image & Pixels & Expected sources & Runtime \\
 \midrule
-M71 & Synthetic image & $64{\times}64$ & 134 & 23 min \\
-M71 & Target region & $320{\times}160$ & 1{,}676 & 5 h 24 min \\
-M2 & Synthetic image & $64{\times}64$ & 933 & 1 h 53 min \\
-M2 & Target region & $112{\times}112$ & 2{,}858 & 5 h 56 min \\
+M71 & Synthetic image & $64{\times}64$ & 134 & 24 min \\
+M71 & Target region & $320{\times}160$ & 1{,}676 & 5 h 25 min \\
+M2 & Synthetic image & $64{\times}64$ & 933 & 1 h 52 min \\
+M2 & Target region & $112{\times}112$ & 2{,}858 & 6 h 10 min \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -628,7 +628,7 @@ M2 & Target region & $112{\times}112$ & 2{,}858 & 5 h 56 min \\
 \begin{figure}[tp]
 \centering
 \includegraphics[width=\textwidth]{figures/m71_synth_map.png}
-\caption[M71 synthetic images: Locations and fluxes of detected stars]{One of the 32 synthetic $64{\times}64$-pixel images of M71, shown twice: with its true sources (left) and with the sources of 300 posterior catalogs (right, the same markers drawn translucent). Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the true fluxes.}
+\caption[M71 synthetic images: Locations and fluxes of detected stars]{Three $16{\times}16$-pixel cutouts, chosen at random, of one of the 32 synthetic $64{\times}64$-pixel images of M71. Each row shows a cutout with its true sources (left) and with the sources of three posterior catalogs (right), drawn at random from three different histories; the three catalogs are the same in every row. Panel titles give the number of sources in the cutout. Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the true fluxes.}
 \label{fig:synth_map}
 \end{figure}
 
@@ -686,7 +686,7 @@ We also report the total number of inferred stars and the number of matched star
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.9\textwidth]{figures/m71_target_map.png}
-\caption[M71: Locations and fluxes of detected stars]{Two $64{\times}64$-pixel parts of the M71 target region, one above and one below its saturated stars, chosen to contain no masked pixel. Each is shown twice: with the stars of the Hubble catalog (left) and with the sources of 300 posterior catalogs (right, the same markers drawn translucent). Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the Hubble fluxes. The remaining figures use the whole target region.}
+\caption[M71: Locations and fluxes of detected stars]{Three $16{\times}16$-pixel cutouts of the M71 target region, chosen at random among those with no masked pixel; row labels give their rows and columns in the SDSS frame. Each row shows a cutout with the stars of the Hubble catalog (left) and with the sources of three posterior catalogs (right), drawn at random from three different histories; the three catalogs are the same in every row. Panel titles give the number of sources in the cutout. Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the Hubble fluxes in the target region. The remaining figures use the whole target region.}
 \label{fig:m71_map}
 \end{figure}
 
@@ -763,7 +763,7 @@ Precision minus recall & -- & -- & -- & -- \\
 \begin{figure}[tp]
 \centering
 \includegraphics[width=\textwidth]{figures/m2_synth_map.png}
-\caption[M2 synthetic images: Locations and fluxes of detected stars]{One of the 32 synthetic $64{\times}64$-pixel images of M2, shown twice: with its true sources (left) and with the sources of 300 posterior catalogs (right, the same markers drawn translucent). Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the true fluxes.}
+\caption[M2 synthetic images: Locations and fluxes of detected stars]{Three $16{\times}16$-pixel cutouts, chosen at random, of one of the 32 synthetic $64{\times}64$-pixel images of M2. Each row shows a cutout with its true sources (left) and with the sources of three posterior catalogs (right), drawn at random from three different histories; the three catalogs are the same in every row. Panel titles give the number of sources in the cutout. Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the true fluxes.}
 \label{fig:m2synth_map}
 \end{figure}
 
@@ -809,7 +809,7 @@ Precision minus recall & -- & -- & -- & -- \\
 \begin{figure}[tp]
 \centering
 \includegraphics[width=\textwidth]{figures/m2_target_map.png}
-\caption[M2: Locations and fluxes of detected stars]{The central $64{\times}64$ pixels of the region of M2 cataloged by earlier work, inside our target region, shown twice: with the stars of the Hubble catalog (left) and with the sources of 300 posterior catalogs (right, the same markers drawn translucent). Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the Hubble fluxes.}
+\caption[M2: Locations and fluxes of detected stars]{Three $16{\times}16$-pixel cutouts of the M2 target region, chosen at random among those with no masked pixel; row labels give their rows and columns in the SDSS frame. Each row shows a cutout with the stars of the Hubble catalog (left) and with the sources of three posterior catalogs (right), drawn at random from three different histories; the three catalogs are the same in every row. Panel titles give the number of sources in the cutout. Colors and marker sizes give the flux on a logarithmic scale, from the faint limit of the prior to the 99th percentile of the Hubble fluxes in the target region.}
 \label{fig:m2_map}
 \end{figure}
 
@@ -857,9 +857,9 @@ Precision minus recall & -- & -- & -- & -- \\
 \toprule
 Criterion & Estimate \\
 \midrule
-Count ratio, magnitude 19--23 & 0.95 \\
-90\% coverage, count per region & 0.89 \\
-90\% coverage, flux per region & 0.82 \\
+Count ratio, magnitude 19--23 & 0.96 \\
+90\% coverage, count per region & 0.87 \\
+90\% coverage, flux per region & 0.84 \\
 Precision minus recall & $+0.02$ \\
 \bottomrule
 \end{tabular}
@@ -870,7 +870,7 @@ Precision minus recall & $+0.02$ \\
 \begin{stubnote}
     \item The $100{\times}100$-pixel region of M2 cataloged by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}, which lies inside our target region.
     \item The scoring rule of \cite{regier2025inprep}, taken from that paper's code and applied to our catalogs: the Hubble catalog's $V$ flux multiplied by 1.15 is taken as the $r$ flux; one one-to-one matching between the Hubble stars and the detections in the region, a pair allowed within 0.5 pixels and 0.5 magnitude; recall over the 1{,}076 Hubble stars brighter than magnitude 22.065 (1.4928 nanomaggies) and precision over the detections brighter than the same limit; no pixels masked. The number of stars is counted to magnitude 22.130, where the Hubble catalog has 1{,}114. Each of our posterior catalogs is scored and the scores averaged, as was done for PCAT; BLISS and StarNet are scored on a single point estimate.
-    \item To disclose: a scoring rule was fixed before the target region was read, but it used a different reference magnitude and two separate matchings; it was replaced by the rule above after the target was first scored, once the earlier code had been read. The table reports our second run on the target, made under revised settings (\autoref{smc:resultssettings}); the first had an F1 score of 0.50 under the same rule. The F1 score of the second is 0.51 to 0.53 under every version of the rule we tried with a limit near magnitude 22.1, and 0.47 with a limit of 22.5.
+    \item To disclose: a scoring rule was fixed before the target region was read, but it used a different reference magnitude and two separate matchings; it was replaced by the rule above after the target was first scored, once the earlier code had been read. The table reports our third run on the target, made under revised settings (\autoref{smc:resultssettings}); the first had an F1 score of 0.50 under the same rule and the second 0.53. The F1 score of the third is 0.51 to 0.53 under every version of the rule we tried with a limit near magnitude 22.1, and 0.47 with a limit of 22.5.
     \item The comparison (\autoref{tab:m2_earlier}): precision, recall, F1 score, and the posterior number of stars with its 90\% interval against the true number. The other methods' figures are those reported in their papers.
     \item Differences to state: our prior and our other criteria use Hubble magnitudes converted to $r$, while this table follows the earlier convention; runtimes and hardware.
 \end{stubnote}
@@ -888,7 +888,7 @@ DAOPHOT & 0.65 & 0.20 & 0.31 & 357 \\
 PCAT & 0.37 & 0.55 & 0.44 & 1672 (1664, 1680) \\
 StarNet & 0.48 & 0.53 & 0.50 & 1462 (1430, 1497) \\
 BLISS & 0.58 & 0.55 & 0.57 & 1171 (1146, 1199) \\
-Spatially autoregressive SMC & 0.52 & 0.53 & 0.53 & 1122 (1099, 1146) \\
+Spatially autoregressive SMC & 0.52 & 0.53 & 0.53 & 1127 (1103, 1147) \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -1017,7 +1017,7 @@ The authors have the following conflicts of interest to declare.
 \begin{figure}[H]
 \centering
 \includegraphics[width=\textwidth]{figures/m71_appdx_conversion.png}
-\caption[Conversion of Hubble magnitudes to SDSS $r$]{The conversion of Hubble magnitudes to SDSS $r$-band magnitudes. Left: the difference between the $r$ magnitude measured on the SDSS image and the Hubble $V$ magnitude against the Hubble color $V - I$ for 300 isolated stars outside the target region, with the fitted linear relation; the dashed line is the second version of the conversion, which holds the color term constant beyond $V - I = 1.7$. Right: residuals from the fitted relation against $V$.}
+\caption[Conversion of Hubble magnitudes to SDSS $r$]{The conversion of Hubble magnitudes to SDSS $r$-band magnitudes. Left: the difference between the $r$ magnitude measured on the SDSS image and the Hubble $V$ magnitude against the Hubble color $V - I$ for 268 isolated stars outside the target region, with the fitted linear relation; the dashed line is the second version of the conversion, which holds the color term constant beyond $V - I = 1.7$. Right: residuals from the fitted relation against $V$.}
 \label{fig:appdx:conversion}
 \end{figure}
 

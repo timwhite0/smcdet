@@ -350,7 +350,7 @@ def priorpred(num=20, seed=500):
     real["f"] = tile_sums(t["locs"][det], t["flux"][det], (H, W))[ok]
     sim = dict(q=[], z=[], n=[], f=[])
     for k in range(num):
-        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, params_name=PARAMS, slot_density=study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY), latent_pad=12, count_prior=study.CONFIGS[CONFIG].get("count_prior", "binomial"))  # fmt: skip
+        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, params_name=PARAMS, slot_density=study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY), latent_pad=12, count_prior=study.CONFIGS[CONFIG].get("count_prior", "binomial"), frame_row=d["rect"][0] if rd.pixel_model().get("psf_row") is not None else None)  # fmt: skip
         st = s["truths"]["law"]
         sim["q"].append(tiles(s["image"])[ok].quantile(q, dim=-1).numpy())
         sim["z"].append(residuals(s, params)[valid].numpy())
