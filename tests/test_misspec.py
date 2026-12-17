@@ -250,3 +250,120 @@ def test_tabulated_variance_and_loglik():
     ll = pm.loglik(image, rate)
     ref = sum(-0.5 * ((x - r) ** 2 / s + np.log(2 * np.pi * s)) for x, r, s in zip([103.0, 580.0], [100.0, 600.0], want))  # fmt: skip
     assert abs(ll.item() - ref) < 1e-4
+
+
+def _row_model(radius=16):
+    """A fitted-model dict whose PSF depends on the row, and the sampler's
+    parameters for it (as fit_pixel_model.py and fit_prior.py make them)."""
+    from scipy import ndimage
+
+    core = pf.SplineCore.from_image(sdss.KLPsf().at(1000, 1800), 9)
+    w = 1e-5 * np.exp(-pf.KNOTS[1:] / 20)
+    table = ndimage.spline_filter(pf.psf_patch(core, w, radius + 4), order=3, mode="mirror")  # fmt: skip
+    theta = np.array([[0.01, -0.03, 0.02], [-0.02, 0.04, 0.01], [0.015, 0.02, -0.03]])
+    model = dict(psf_table=table, core_coef=core.coef, wing=w, psf_radius=radius, psf_row=dict(theta=theta, range=(820.0, 1340.0, 1080.0, 260.0)))  # fmt: skip
+    return model
+
+
+def test_row_dependent_psf_with_zero_coefficients_is_the_single_psf():
+    model = _row_model()
+    rt = pf.row_tables(model)
+    one = TabulatedPixelModel(100.0, 204.5, model["psf_table"], 16, GAIN, DARK, 0.025)
+    zero = TabulatedPixelModel(100.0, 204.5, model["psf_table"], 16, GAIN, DARK, 0.025, **dict(rt, psf_row_coef=0 * rt["psf_row_coef"]), psf_row_offset=900.0)  # fmt: skip
+    torch.manual_seed(0)
+    locs = torch.rand(50, 2) * 60 - 5
+    flux = torch.rand(50) * 30
+    origin = (locs.floor() - 9).clone()
+    a = one.contribution_flat(locs, flux, origin, 24, 30)
+    b = zero.contribution_flat(locs, flux, origin, 24, 30)
+    assert torch.equal(a, b)
+    assert pf.row_tables(dict(model, psf_row=None)) is None
+
+
+def test_row_dependent_psf_matches_the_fitted_core():
+    model = _row_model()
+    row0 = 880.0  # frame row of the image's first row
+    one = TabulatedPixelModel(100.0, 204.5, model["psf_table"], 16, GAIN, DARK, 0.025)
+    pm = TabulatedPixelModel(100.0, 204.5, model["psf_table"], 16, GAIN, DARK, 0.025, **pf.row_tables(model), psf_row_offset=row0)  # fmt: skip
+    core = pf.model_core(model, row0)
+    rng = np.random.default_rng(5)
+    # rows inside the range, beyond both of its ends, and on a pixel edge
+    locs = np.column_stack([rng.uniform(-80, 480, 40), rng.uniform(0, 60, 40)])
+    locs[0] = [30.0, 25.0]
+    flux = rng.uniform(1, 50, 40)
+    P = 33
+    org = np.floor(locs) - 16
+    args = (torch.tensor(locs, dtype=torch.float32), torch.tensor(flux, dtype=torch.float32), torch.tensor(org, dtype=torch.float32), P, P)  # fmt: skip
+    got = (pm.contribution_flat(*args) - one.contribution_flat(*args)).numpy()
+    amp = core.amplitudes(locs[:, 0])
+    x = (np.clip(locs[:, 0] + row0, 820, 1340) - 1080) / 260
+    assert np.allclose(amp, np.stack([x**0, x, x * x], -1) @ model["psf_row"]["theta"].T)  # fmt: skip
+    assert (x == x.min()).sum() > 1 and (x == x.max()).sum() > 1  # both ends clamped
+    full, single = core.render_many(locs)[0], core.base.render_many(locs)[0]
+    h = (P - core.SIZE) // 2
+    want = np.zeros((40, P, P))
+    want[:, h : h + core.SIZE, h : h + core.SIZE] = full - single
+    want *= (204.5 * flux)[:, None, None]
+    peak = 204.5 * flux * single.max((1, 2))
+    assert (np.abs(got - want).max((1, 2)) < 3e-5 * peak).all()
+    assert np.abs(want).max() > 0.01 * peak.max()  # the row terms are not negligible
+    # every row's PSF keeps the flux: the terms sum to (nearly) zero
+    assert np.abs((full - single).sum((1, 2))).max() < 2e-4
+    # the core at one row, as a spline of its own
+    k = 7
+    assert np.allclose(core.at(locs[k, 0]).render_many(locs[[k]])[0][0], full[k])
+
+
+def test_preparation_reads_the_light_on_masked_pixels():
+    """The light beyond the PSF patch (regions_data.new_prep): without masks
+    the rules agree exactly; with masks, taking the star light from masked
+    pixels that have counts recovers what counting them as zero loses."""
+    from messier_shared import regions_data as rd
+
+    m = _row_model()
+    m["wing"] = 2 * m["wing"]  # a few per cent of the light beyond the patch
+    model = dict(m, psf_row=None, background_offset=2.0, counts_per_nmgy=200.0, gain=GAIN, dark_variance=DARK, noise_c=0.02)  # fmt: skip
+    S = 48 + 2 * rd.PAD
+    rng = np.random.default_rng(6)
+    n = 2500
+    locs, flux = rng.uniform(0, S, (n, 2)), rng.pareto(1.2, n) + 0.5
+    # bright stars in the margin of a saturated block beside the region
+    block = (slice(rd.PAD + 10, rd.PAD + 14), slice(rd.PAD - 30, rd.PAD - 26))
+    extra = np.array([rd.PAD + 12.3, rd.PAD - 28.4]) + 6.5 * np.array([[1, 0], [-1, 0], [0, 1], [0, -1.0]])  # fmt: skip
+    locs, flux = (
+        np.concatenate([locs, extra]),
+        np.concatenate([flux, np.full(4, 2000.0)]),
+    )
+    level = 150.0
+    image, star = rd.render_new(locs, flux, (S, S), model, level, rng)
+    pix_index = np.arange(S * S).reshape(S, S)
+    patch = (ph.design(rd.FullPsf(model), locs, pix_index, np.ones(S)) @ (flux * 200.0)).reshape(S, S)  # fmt: skip
+    inner = (slice(rd.PAD, -rd.PAD), slice(rd.PAD, -rd.PAD))
+    truth = (star - patch)[inner]
+    sky = np.full((S, S), level - 2.0)
+    none = np.zeros((S, S), bool)
+    out = {k: rd.new_prep(image, sky, none, none, model, masked_light=k) for k in ("zero", "mean", "image")}  # fmt: skip
+    assert all(v[0].all() and v[2] == level for v in out.values())
+    assert np.array_equal(out["zero"][1], out["image"][1]) and np.array_equal(out["zero"][1], out["mean"][1])  # fmt: skip
+    base = np.abs(out["image"][1] - truth).mean()
+    assert truth.mean() > 0.5 and base < 0.15 * truth.mean()
+    # a background level given from outside moves the star light by the change
+    up = rd.new_prep(image, sky, none, none, model, level=level - 5.0)
+    assert up[2] == level - 5.0 and (up[1] > out["image"][1]).all()
+    # saturated pixels beside the region: their margin is masked but has counts
+    sat = none.copy()
+    sat[block] = True
+    bad = none.copy()
+    bad[rd.PAD + 30, rd.PAD + 60 : rd.PAD + 90] = True
+    masked = rg.masked(sat, bad)
+    assert masked.mean() > 0.002 and rg.corrupt(sat, bad).sum() < masked.sum() / 2
+    assert masked[tuple(np.floor(extra).astype(int).T)].all()
+    assert not rg.corrupt(sat, bad)[tuple(np.floor(extra).astype(int).T)].any()
+    err = {}
+    for k in ("zero", "image"):
+        valid, fixed, lv, _ = rd.new_prep(image, sky, sat, bad, model, masked_light=k)
+        assert np.array_equal(valid, ~masked[inner])
+        err[k] = (fixed - truth)[valid].mean()
+    free = (out["image"][1] - truth)[~masked[inner]].mean()  # the error without masks
+    assert err["zero"] < free - 0.3  # the bright stars' light beyond the patch is lost
+    assert abs(err["image"] - free) < 0.1 * abs(err["zero"] - free)

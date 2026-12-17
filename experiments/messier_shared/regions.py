@@ -64,6 +64,14 @@ def masked(sat, bad):
     return ndimage.binary_dilation(sat, iterations=sat_mask()) | ndimage.binary_dilation(bad, iterations=BAD_GROW)  # fmt: skip
 
 
+def corrupt(sat, bad):
+    """Boolean: the pixels whose counts are not the sky's light, the flagged
+    ones grown by BAD_GROW steps. The rest of the masked pixels (the margin
+    around saturated pixels) are left out of the likelihood because the
+    model fits them poorly, but their counts are light."""
+    return ndimage.binary_dilation(sat | bad, iterations=BAD_GROW)
+
+
 def footprint():
     """Boolean [R, C]: on-frame pixels inside the convex hull of the Hubble
     catalog."""

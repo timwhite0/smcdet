@@ -74,6 +74,103 @@ class SplineCore:
         return self.value(ur, uc), org
 
 
+def shape_terms(coef):
+    """Three small changes of shape of a spline core [n, n]: the unit-step
+    second differences of its coefficients along rows, along columns and
+    across both. coef + a x (the first) is the core convolved with
+    [a, 1 - 2a, a] along rows, whose variance there is 2a square pixels
+    larger; the second does the same along columns and the third tilts the
+    core. All three sum to zero, up to what leaves the coefficient array."""
+    c = np.asarray(coef, float)
+    z = np.pad(c, 1)
+    rr = z[2:, 1:-1] + z[:-2, 1:-1] - 2 * c
+    cc = z[1:-1, 2:] + z[1:-1, :-2] - 2 * c
+    rc = (z[2:, 2:] + z[:-2, :-2] - z[2:, :-2] - z[:-2, 2:]) / 4
+    return [rr, cc, rc]
+
+
+def row_powers(rows, rng, degree):
+    """[n, degree + 1]: powers of x = (row clipped to [lo, hi] - centre) /
+    scale, rng = (lo, hi, centre, scale); the PSF is constant beyond [lo, hi]."""
+    lo, hi, centre, scale = rng
+    x = (np.clip(np.asarray(rows, float), lo, hi) - centre) / scale
+    return np.stack([x**j for j in range(degree + 1)], -1)
+
+
+class RowCore:
+    """A spline core whose shape depends on the star's frame row:
+
+        coefficients(row) = coef + sum_k a_k(row) shape_terms(coef)[k],
+        a_k(row) = sum_j theta[k, j] x^j   (row_powers).
+
+    theta [3, degree + 1]; rng = (lo, hi, centre, scale) in frame rows.
+    row0: the frame row of row 0 of the coordinates the stars are given in."""
+
+    def __init__(self, coef, theta, rng, row0=0.0):
+        self.base = SplineCore(coef)
+        self.terms = [SplineCore(d) for d in shape_terms(coef)]
+        self.theta = np.asarray(theta, float).reshape(3, -1)
+        self.rng = tuple(float(v) for v in rng)
+        self.row0 = float(row0)
+        self.coef = self.base.coef
+        self.M, self.RADIUS, self.SIZE = self.base.M, self.base.RADIUS, self.base.SIZE
+
+    def amplitudes(self, rows):
+        """a_k at rows [n] (in the stars' coordinates): [n, 3]."""
+        return row_powers(np.asarray(rows, float) + self.row0, self.rng, self.theta.shape[1] - 1) @ self.theta.T  # fmt: skip
+
+    def render_many(self, locs):
+        locs = np.asarray(locs, float)
+        out, org = self.base.render_many(locs)
+        a = self.amplitudes(locs[:, 0])
+        for k, term in enumerate(self.terms):
+            out = out + term.render_many(locs)[0] * a[:, k, None, None]
+        return out, org
+
+    def value(self, ur, uc, rows):
+        """The core at offsets (ur, uc) for stars at rows [n] (broadcast on
+        the first axis)."""
+        a = self.amplitudes(rows)
+        out = self.base.value(ur, uc)
+        for k, term in enumerate(self.terms):
+            out = out + term.value(ur, uc) * a[:, k].reshape(-1, *([1] * (out.ndim - 1)))  # fmt: skip
+        return out
+
+    def at(self, row):
+        """The core of a star at one row, as a SplineCore."""
+        a = self.amplitudes(np.array([row]))[0]
+        return SplineCore(self.base.coef + sum(x * t.coef for x, t in zip(a, self.terms)))  # fmt: skip
+
+
+def model_core(model, row0=0.0):
+    """The core of a fitted pixel model (data/pixel_model.pkl): a RowCore if
+    the model's PSF depends on the row, else a SplineCore."""
+    if model.get("psf_row") is None:
+        return SplineCore(model["core_coef"])
+    return RowCore(model["core_coef"], model["psf_row"]["theta"], model["psf_row"]["range"], row0)  # fmt: skip
+
+
+def row_tables(model):
+    """For the sampler (smcdet.tempered.TabulatedPixelModel): the three shape
+    terms as tables the size of the model's psf_table, the polynomial
+    coefficients and the row range; None for a PSF that does not depend on
+    the row. The core is a spline on the pixel grid, so its coefficients are
+    its part of the table."""
+    if model.get("psf_row") is None:
+        return None
+    n = np.asarray(model["psf_table"]).shape[0]
+    c = (n - 1) // 2
+    terms = shape_terms(model["core_coef"])
+    m = (terms[0].shape[0] - 1) // 2
+    tabs = np.zeros((3, n, n))
+    tabs[:, c - m : c + m + 1, c - m : c + m + 1] = terms
+    return dict(
+        psf_row_tables=tabs.astype(np.float32),
+        psf_row_coef=np.asarray(model["psf_row"]["theta"], dtype=np.float64),
+        psf_row_range=tuple(float(v) for v in model["psf_row"]["range"]),
+    )
+
+
 def core_design(pix_index, locs, weight, M):
     """Dense [npix, (2M+1)^2]: derivative of the star light with respect to
     each spline coefficient; weight = counts per unit PSF of each star."""
@@ -412,6 +509,54 @@ def fit_empirical(
         )
         log(f"   empirical round {it}: stars moved {int(ok.sum())}, median |shift| {np.median(np.abs(sh[ok])) if ok.any() else 0:.3f}; background {bg:+.2f}; PSF sum before normalising {tot:.4f}; peak {psf_patch(core, w, 4).max():.4f}; light beyond 16 px {100 * far:.2f}%; saturated wing/catalog flux (median) {ratio:.2f}; chi2/n before this update {np.mean(d**2):.2f}")  # fmt: skip
     return core, w, locs
+
+
+def fit_row_terms(S, T, core, w, pix, free, tied, shift, locs, rng, degree=2, rounds=4, max_shift=0.3, log=print):  # fmt: skip
+    """The row dependence of a fitted spline core (RowCore): the polynomial
+    coefficients theta [3, degree + 1] of the three shape terms' amplitudes,
+    by alternating least squares with the fluxes, the bright stars' positions
+    and the background. The core's coefficients and the wing stay as fitted.
+
+    Each round fits fluxes, shifts and background given the PSF (fit_fluxes,
+    as fit_empirical does), then a Gauss-Newton step for theta on the
+    residuals: the model is linear in theta given the fluxes. Saturated stars
+    are drawn with the same PSF but do not enter the step (their cores are
+    masked, their fluxes held).
+
+    Returns (RowCore, locs, formal standard errors of theta [3, degree + 1],
+    which ignore that residuals near a star are correlated)."""
+    F = S["F"]
+    coef0 = core.coef
+    nb = degree + 1
+    rc = RowCore(coef0, np.zeros((3, nb)), rng)
+    locs = locs.copy()
+    sat = T["saturated"]
+    pr, pc = np.nonzero(pix)
+    pix_index = np.full(pix.shape, -1)
+    pix_index[pr, pc] = np.arange(len(pr))
+    for it in range(rounds):
+        o = fit_fluxes(S, T, rc, w, pix, free, tied, shift=shift, locs=locs, fit_sat=False)  # fmt: skip
+        sh = o["shift"]
+        ok = np.isfinite(sh).all(1) & (np.abs(sh) < max_shift).all(1)
+        if ok.any():
+            locs = locs.copy()
+            locs[ok] += sh[ok] - np.median(sh[ok], 0)
+            o = fit_fluxes(S, T, rc, w, pix, free, tied, locs=locs, flux0=o["flux"], fit_sat=False)  # fmt: skip
+        res = o["y"] - o["rate"]
+        sw = 1 / np.sqrt(o["var"])
+        fl = np.where(sat, 0.0, o["flux"])
+        B = row_powers(locs[:, 0], rng, degree)
+        X = np.column_stack(
+            [ph.design(t, locs, pix_index, F["calib"]) @ (fl * B[:, j]) for t in rc.terms for j in range(nb)]
+            + [np.ones(len(pr))]
+        )  # fmt: skip
+        X *= sw[:, None]
+        H = X.T @ X
+        sol = np.linalg.solve(H, X.T @ (res * sw))
+        se = np.sqrt(np.diag(np.linalg.inv(H)))[:-1].reshape(3, nb)
+        rc = RowCore(coef0, rc.theta + sol[:-1].reshape(3, nb), rng)
+        log(f"   row terms round {it}: chi2/n before this update {np.mean((res * sw) ** 2):.4f}; largest step {np.abs(sol[:-1]).max():.5f}; theta " + " ".join(f"{v:+.4f}" for v in rc.theta.ravel()))  # fmt: skip
+    return rc, locs, se
 
 
 def analytic_form(r2, th):

@@ -23,7 +23,8 @@ conversion) over
 Flux limits: the cluster's DETECTION_MAG to r = UPPER_MAG, above the brightest
 unsaturated star.
 
-Writes data/params_r.pkl and results/analysis/params_r.json.
+Writes data/params_r.pkl and results/analysis/params_r.json (or the name the
+cluster's field.py gives a refit, PRIOR_PARAMS).
 
 A cluster whose density varies steeply across its field (M2) sets
 PRIOR_CENTRE = (row, col) in its field.py. The prior is then fitted for one
@@ -55,6 +56,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from messier_shared import cluster  # noqa: E402
 from messier_shared import common  # noqa: E402
+from messier_shared import pixfit as pf  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared import sdss  # noqa: E402
 from messier_shared import truth  # noqa: E402
@@ -218,6 +220,11 @@ def fit_matched(rect, base_mask, shape, lower, upper, centre):
     return out, info
 
 
+def prior_name():
+    """The file of the field-wide fit (params_r for a cluster's first fit)."""
+    return cluster.named("PRIOR_PARAMS")
+
+
 def main():
     import argparse
 
@@ -227,7 +234,7 @@ def main():
     args = ap.parse_args()
     if (args.mag is None) != (args.tag is None):
         raise SystemExit("--mag and --tag go together")
-    stem = "params_r" if args.tag is None else f"params_r_{args.tag}"
+    stem = prior_name() if args.tag is None else f"{prior_name()}_{args.tag}"
     mag = common.DETECTION_MAG if args.mag is None else args.mag
     model = rd.pixel_model()
     locs_h, mags_h, _ = common.hubble_catalog()
@@ -284,6 +291,8 @@ def _params(p, lower, upper, F, model):
         adu_per_nmgy=model["counts_per_nmgy"], psf_table=np.asarray(model["psf_table"], dtype=np.float32),
         psf_radius=model["psf_radius"], gain=float(model["gain"]), dark_variance=float(model["dark_variance"]),
         noise_c=float(model["noise_c"]),
+        # a PSF that depends on the frame row (fit_pixel_model.py)
+        **(pf.row_tables(model) or {}),
     )  # fmt: skip
 
 

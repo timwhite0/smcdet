@@ -152,7 +152,7 @@ class Leftover:
 
     def __init__(self):
         model = rd.pixel_model()
-        params = common.load_params("params_r")
+        params = common.load_params(cluster.named("PRIOR_PARAMS"))
         radius = rd.patch_radius() or model["psf_radius"]
         self.use = rg.outside()
         rows, cols = np.nonzero(self.use)
@@ -161,7 +161,7 @@ class Leftover:
         image, sky, sat, bad = rd.frame_padded(self.box, model, params)
         sl, sf = rd.saturated_table(model)
         origin = np.array([r0 - rd.PAD, c0 - rd.PAD], dtype=np.float64)
-        valid, fixed, level, _ = rd.new_prep(image, sky, sat, bad, model, sl - origin, sf, radius=radius)  # fmt: skip
+        valid, fixed, level, _ = rd.new_prep(image, sky, sat, bad, model, sl - origin, sf, radius=radius, row0=origin[0])  # fmt: skip
         inner = (slice(rd.PAD, -rd.PAD), slice(rd.PAD, -rd.PAD))
         c = truth.catalog("law")
         keep = c["flux"] >= float(params["flux_lower"])
@@ -173,7 +173,12 @@ class Leftover:
         H, W = r1 - r0, c1 - c0
         near = ((loc > -radius - 1) & (loc < np.array([H, W]) + radius + 1)).all(1)
         pm = common.make_pixel_model(
-            {**params, "psf_radius": radius, "background": 0.0}
+            {
+                **params,
+                "psf_radius": radius,
+                "background": 0.0,
+                **rd.row_offset(model, r0),
+            }  # fmt: skip
         )
         patch = common.render_catalog(pm, loc[near], c["flux"][keep][near], (H, W))
         self.patch = np.asarray(patch, dtype=np.float64)
@@ -317,16 +322,16 @@ def build(names, reach, psf_radius=None):
     for region in names:
         rect = rd.REGIONS[region]
         rd.check_rect(rect)
-        src = torch.load(os.path.join(rd.OUT, f"new_real_{region}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
+        src = torch.load(os.path.join(rd.OUT, f"{cluster.named('DEV_PREFIX')}{region}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
         name = f"local_real_{region}"
         if psf_radius is not None and psf_radius != src["psf_radius"]:
             name += f"_R{psf_radius}"
-            src = rd.build_new(name, rect, params_name=src["params"], psf_radius=psf_radius)  # fmt: skip
         d = field.density(rect, reach)
         old = common.load_params(src["params"])
         level = float(src["params_override"]["background"])
-        out = dict(src, name=name)
-        out["params_override"] = dict(src["params_override"], counts_rate=d["density"], background=level + k * d["density"])  # fmt: skip
+        # prepared again above the local background (regions_data.new_prep)
+        out = rd.build_new(name, rect, params_name=src["params"], psf_radius=psf_radius or src["psf_radius"], background=level + k * d["density"])  # fmt: skip
+        out["params_override"] = dict(out["params_override"], counts_rate=d["density"])
         out["local"] = dict(reach=reach, slope=k, **d)
         rd._save(out, name)
         print(f"{name}: density {old['counts_rate']:.4f} -> {d['density']:.4f} (field-wide {d['field']:.4f} x {d['ratio']:.3f}); background {level:.2f} -> {level + k * d['density']:.2f}; PSF patch radius {out['psf_radius']}")  # fmt: skip
@@ -335,7 +340,7 @@ def build(names, reach, psf_radius=None):
 def official(reach):
     """The parameter file of the reported runs (study.PARAMS): params_r with
     the target's local density and, as background, the target's sky level plus
-    slope x density. Uses stars and pixels outside the target and its gap, and
+    slope x density (params_r: the cluster's PRIOR_PARAMS). Uses stars and pixels outside the target and its gap, and
     the pipeline's sky level inside it. Refuses to overwrite."""
     torch.set_num_threads(8)
     name = cluster.field().PARAMS
@@ -350,9 +355,9 @@ def official(reach):
         assert not (left.use & rg.forbidden()).any()
         k, rows = slope(field, left, reach)
         print(f"slope {k:.2f} counts per star per pixel, from {len(rows)} squares")
-    old = common.load_params("params_r")
+    old = common.load_params(cluster.named("PRIOR_PARAMS"))
     d = field.density(tuple(int(x) for x in rg.TEST), reach)
-    src = torch.load(os.path.join(rd.OUT, "new_real_target.pt"), map_location="cpu", weights_only=False)  # fmt: skip
+    src = torch.load(os.path.join(rd.OUT, cluster.named("TARGET_PREPARED") + ".pt"), map_location="cpu", weights_only=False)  # fmt: skip
     level = float(src["params_override"]["background"])
     new = dict(old, counts_rate=float(d["density"]), background=level + k * float(d["density"]))  # fmt: skip
     with open(path, "wb") as f:

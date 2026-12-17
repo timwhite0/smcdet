@@ -295,7 +295,7 @@ def fluxprior():
     from smcdet.distributions import TruncatedBrokenPareto
 
     # the field-wide fit; PARAMS has the same flux distribution and another density
-    p, used = load_params("params_r"), load_params(PARAMS)
+    p, used = load_params(cluster.named("PRIOR_PARAMS")), load_params(PARAMS)
     assert all(p[k] == used[k] for k in p if k.startswith("flux_"))
     lower, upper = float(p["flux_lower"]), float(p["flux_upper"])
     locs_h, mags_h, _ = common.hubble_catalog()

@@ -78,6 +78,26 @@ def target():
     return tuple(t)
 
 
+# Files a refit of the model writes under new names, so that the earlier
+# fit's files stay as they were: a cluster's field.py may name
+#   PRIOR_PARAMS     the field-wide prior and pixel model (fit_prior.py)
+#   TARGET_PREPARED  the target prepared with them (target_eval.py)
+#   DEV_PREFIX       the development windows' datasets, <prefix><window>
+#   SEMI_DATA        the target's semi-synthetic image (semi_synthetic.py)
+_NAMES = dict(
+    PRIOR_PARAMS="params_r",
+    TARGET_PREPARED="new_real_target",
+    DEV_PREFIX="new_real_",
+    SEMI_DATA="semi_target",
+)
+
+
+def named(what):
+    """The cluster's name for one of the files above (its field.py's, or the
+    first fit's)."""
+    return getattr(field(), what, _NAMES[what])
+
+
 def data(*parts):
     return os.path.join(root(), "data", *parts)
 

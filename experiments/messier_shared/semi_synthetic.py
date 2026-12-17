@@ -2,8 +2,8 @@
 """The target's semi-synthetic image: the Hubble catalog's stars, drawn under
 the sampler's own image model.
 
-    semi_synthetic.py build     writes data/datasets/semi_target.pt (refuses
-                                to overwrite)
+    semi_synthetic.py build     writes data/datasets/semi_target.pt (or the
+                                cluster's SEMI_DATA; refuses to overwrite)
     semi_synthetic.py check     the image against the model, the mask and the
                                 star list against the real target's
 
@@ -22,10 +22,7 @@ as known. Fainter stars are left out: in the model their light is part of the
 background, which is constant and that of study.PARAMS.
 
 The image is prepared as build_synthetic prepares one (the sky handed to the
-preparation is the constant background), with the real target's flags. The real
-target's light beyond the patch was estimated before study.PARAMS' background
-was set (target_eval.build), so it differs there by a constant times the change
-(nothing for M71).
+preparation is the constant background), with the real target's flags.
 
 A diagnostic made after the target runs: nothing is fitted or chosen with it.
 """
@@ -40,12 +37,13 @@ import torch
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
+from messier_shared import cluster  # noqa: E402
 from messier_shared import common  # noqa: E402
 from messier_shared import regions as rg  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
 from messier_shared.study import PARAMS, TARGET_DATA  # noqa: E402
 
-NAME, SEED = "semi_target", 9000
+NAME, SEED = cluster.named("SEMI_DATA"), 9000
 
 
 def path(name):
@@ -81,18 +79,19 @@ def build():
     keep = ~is_sat & (flux >= params["flux_lower"])
     # the saturated stars new_prep subtracts, with the same light
     near = ((sl > -rd.PAD) & (sl < np.array(shape) + rd.PAD)).all(1)
-    known = np.tensordot(sf[near] * model["counts_per_nmgy"], rd.star_light(model, sl[near], shape), 1)  # fmt: skip
+    row0 = rect[0] - rd.PAD  # the frame row of the padded image's first row
+    known = np.tensordot(sf[near] * model["counts_per_nmgy"], rd.star_light(model, sl[near], shape, row0), 1)  # fmt: skip
     rng = np.random.default_rng(SEED)
-    image, _ = rd.render_new(locs[keep], flux[keep], shape, model, level, rng, known=known)  # fmt: skip
+    image, _ = rd.render_new(locs[keep], flux[keep], shape, model, level, rng, known=known, row0=row0)  # fmt: skip
     sky = np.full(shape, level - model["background_offset"])
-    valid, fixed, lv, info = rd.new_prep(image, sky, sat, bad, model, sl, sf, radius=radius)  # fmt: skip
+    valid, fixed, lv, info = rd.new_prep(image, sky, sat, bad, model, sl, sf, radius=radius, row0=row0)  # fmt: skip
     assert abs(lv - level) < 1e-9
     inner = (slice(rd.PAD, -rd.PAD), slice(rd.PAD, -rd.PAD))
     d = dict(name=NAME, rect=rect, world="semi", seed=SEED, params=PARAMS, model="new",
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
              fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=radius or model["psf_radius"],
              truths=rd.truths(rect), flux_to_r=1.0, flux_lower_r=float(params["flux_lower"]),
-             params_override=dict(background=lv), sat_rule="mask", prep=info)  # fmt: skip
+             params_override=dict(background=lv, **rd.row_offset(model, rect[0])), sat_rule="mask", prep=info)  # fmt: skip
     rd._save(d, NAME)
     print(f"{NAME}: {tuple(d['image'].shape)}, {int(keep.sum())} stars drawn, {int(is_sat.sum())} saturated stars set aside ({int(near.sum())} drawn as known light), background {lv:.3f}")  # fmt: skip
 

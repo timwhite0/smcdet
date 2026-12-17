@@ -137,11 +137,23 @@ def deployed_prep(image, rect, params, log=lambda *a: None):
     return torch.from_numpy(valid), sat_light
 
 
-class FullPsf:
-    """The chosen PSF (core + wing) on the (2 radius + 1)^2 patch."""
+def row_offset(model, row0):
+    """The sampler's parameter for the frame row of an image's first row
+    (params_override of a dataset): {} for a PSF that does not depend on it."""
+    return {} if model.get("psf_row") is None else dict(psf_row_offset=float(row0))
 
-    def __init__(self, model, wing_only=False, core_only=False):
-        self.core = pf.SplineCore(model["core_coef"])
+
+class FullPsf:
+    """The chosen PSF (core + wing) on the (2 radius + 1)^2 patch.
+
+    row0: the frame row of row 0 of the coordinates the stars are given in,
+    needed when the model's PSF depends on the row (pixfit.RowCore)."""
+
+    def __init__(self, model, wing_only=False, core_only=False, row0=None):
+        self.rows = model.get("psf_row") is not None
+        if self.rows and row0 is None and not wing_only:
+            raise ValueError("this PSF depends on the frame row: row0 is needed")
+        self.core = pf.model_core(model, row0 or 0.0)
         self.w = model["wing"]
         self.RADIUS = model["psf_radius"]
         self.SIZE = 2 * self.RADIUS + 1
@@ -158,7 +170,7 @@ class FullPsf:
         if not self.core_only:
             out += pf.wing_value(self.w, np.hypot(ur, uc))
         if not self.wing_only:
-            out += self.core.value(ur, uc)
+            out += self.core.value(ur, uc, locs[:, 0]) if self.rows else self.core.value(ur, uc)  # fmt: skip
         return out, org
 
 
@@ -215,7 +227,7 @@ def simulate(
     one = np.ones(W)
     # (the deployed model's analytic PSF only where a world asks for it: a
     # cluster without that model has no parameters for it)
-    psf = FullPsf(model) if sw["core"] else ph.AnalyticPsf(params, PSF_RADIUS)
+    psf = FullPsf(model, row0=r0) if sw["core"] else ph.AnalyticPsf(params, PSF_RADIUS)  # fmt: skip
     star = (ph.design(psf, locs[drawn], pix_index, one) @ (f[drawn] * cpn)).reshape(
         H, W
     )
@@ -229,7 +241,7 @@ def simulate(
         star += (wing_all - wing_in).reshape(H, W)
         # saturated stars: full core (masked anyway)
         if sat.any():
-            star += (ph.design(FullPsf(model, core_only=True), locs[sat], pix_index, one) @ (f[sat] * cpn)).reshape(H, W)  # fmt: skip
+            star += (ph.design(FullPsf(model, core_only=True, row0=r0), locs[sat], pix_index, one) @ (f[sat] * cpn)).reshape(H, W)  # fmt: skip
             # wing flux = catalog flux x the measured ratio, with its star-to-star scatter
             fr = locs[sat] + np.array([r0, c0])
             u = np.modf(
@@ -350,6 +362,9 @@ def for_runner(d):
 # every star beyond its PSF patch and the light of the saturated stars. It is
 # computed from the image itself, without the catalog.
 PAD = 170  # surroundings needed for the wings, pixels
+# smallest share of the far PSF's weight on pixels with counts that the light
+# beyond the patch is scaled up from (new_prep)
+MIN_SEEN = 0.25
 
 
 def patch_radius():
@@ -372,6 +387,8 @@ def wing_kernel(model, pad=PAD, radius=None):
     if radius is not None and radius != R:
         if not 0 < radius < R:
             raise ValueError("the patch radius must be shorter than the model's")
+        if model.get("psf_row") is not None:
+            raise ValueError("a PSF that depends on the row needs the model's own patch radius: the light beyond the patch has one kernel")  # fmt: skip
         patch = FullPsf(model).render_many(np.array([[0.5, 0.5]]))[0][0]
         py, px = np.mgrid[-R : R + 1, -R : R + 1]
         patch = np.where((np.abs(py) <= radius) & (np.abs(px) <= radius), 0.0, patch)
@@ -379,15 +396,16 @@ def wing_kernel(model, pad=PAD, radius=None):
     return out
 
 
-def star_light(model, locs, shape):
-    """Unit-flux light of stars over an image, patch and far wing: [n, H, W]."""
+def star_light(model, locs, shape, row0=None):
+    """Unit-flux light of stars over an image, patch and far wing: [n, H, W].
+    row0: the frame row of the image's first row (see FullPsf)."""
     H, W = shape
     pix_index = np.arange(H * W).reshape(H, W)
     pr, pc = np.nonzero(np.ones((H, W), bool))
     one = np.ones(W)
     out = []
     for loc in np.asarray(locs, float):
-        a = np.asarray(ph.design(FullPsf(model), loc[None], pix_index, one).todense()).ravel()  # fmt: skip
+        a = np.asarray(ph.design(FullPsf(model, row0=row0), loc[None], pix_index, one).todense()).ravel()  # fmt: skip
         inn = np.asarray(ph.design(FullPsf(model, wing_only=True), loc[None], pix_index, one).todense()).ravel()  # fmt: skip
         far = pf.radial_columns(pr, pc, loc[None], np.ones(1)) @ model["wing"]
         out.append((a + far - inn).reshape(H, W))
@@ -423,6 +441,9 @@ def new_prep(
     pad=PAD,
     iters=3,
     radius=None,
+    level=None,
+    masked_light="image",
+    row0=None,
 ):
     """Valid pixels, fixed light and background level for the new model.
 
@@ -434,11 +455,24 @@ def new_prep(
     The fixed light is what the sampler's sources do not carry: the pipeline
     sky's variation about the background level, the saturated stars, and the
     light of every other star beyond its PSF patch. The last is computed from
-    the image itself: star light D = image - background - fixed light (zero on
-    masked pixels) convolved with the PSF beyond the patch, iterated.
+    the image itself: star light D = image - background - fixed light
+    convolved with the PSF beyond the patch, iterated. D is taken from every
+    pixel whose counts are light, masked or not (regions.corrupt names the
+    others); each pixel's sum is divided by the share of the kernel those
+    pixels hold, so a pixel without counts stands for the kernel-weighted
+    mean of the others. Before 2026-12-17 every masked pixel counted as zero
+    (masked_light="zero"), which lost the light of the stars on masked
+    pixels: about 0.9 counts per pixel in M2's target. masked_light="mean"
+    drops all masked pixels and rescales (for comparison).
+
+    level: the background level of the sampler's model, if it is not the
+    pipeline sky's median plus the fitted offset (a region whose background
+    carries a term for the light of faint stars, fit_local.py). The star light
+    D is what stands above this level.
 
     radius: the sampler's patch radius, if shorter than the model's (see
-    wing_kernel).
+    wing_kernel). row0: the frame row of the padded image's first row, for a
+    PSF that depends on the row (see FullPsf).
 
     Returns (valid [H, W] bool, fixed light [H, W] above the background level,
     background level, parts)."""
@@ -446,19 +480,31 @@ def new_prep(
 
     Hp, Wp = image.shape
     inner = (slice(pad, Hp - pad), slice(pad, Wp - pad))
-    level = float(np.median(sky[inner]) + model["background_offset"])
+    if masked_light not in ("image", "mean", "zero"):
+        raise ValueError(masked_light)
+    if level is None:
+        level = float(np.median(sky[inner]) + model["background_offset"])
+    level = float(level)
     B = level + (sky - np.median(sky[inner]))
     valid = ~rg.masked(sat, bad)  # as in the fits of the model
     satl = np.zeros((Hp, Wp))
     if sat_locs is not None and len(sat_locs):
         near = (sat_locs[:, 0] > -pad) & (sat_locs[:, 0] < Hp + pad) & (sat_locs[:, 1] > -pad) & (sat_locs[:, 1] < Wp + pad)  # fmt: skip
-        L = star_light(model, sat_locs[near], (Hp, Wp))
+        L = star_light(model, sat_locs[near], (Hp, Wp), row0)
         satl = np.tensordot(sat_flux[near] * model["counts_per_nmgy"], L, 1)
     K = wing_kernel(model, pad, radius)
     Wl = np.zeros((Hp, Wp))
+    # the pixels D is read from
+    light = ~rg.corrupt(sat, bad) if masked_light == "image" else valid
+    scale = 1.0
+    if masked_light != "zero" and not light.all():
+        # the kernel's weight on the image over its weight on those pixels
+        whole = signal.fftconvolve(np.ones((Hp, Wp)), K, mode="same")
+        seen = signal.fftconvolve(light.astype(float), K, mode="same")
+        scale = whole / np.maximum(seen, MIN_SEEN * whole)
     for _ in range(iters):
-        D = np.where(valid, image - B - Wl - satl, 0.0)
-        Wl = signal.fftconvolve(D, K, mode="same")
+        D = np.where(light, image - B - Wl - satl, 0.0)
+        Wl = signal.fftconvolve(D, K, mode="same") * scale
     fixed = (B - level) + Wl + satl
     return valid[inner], fixed[inner], level, dict(wing=Wl[inner], sat=satl[inner])
 
@@ -499,16 +545,21 @@ def build_new(
     world=None,
     seed=0,
     allow_target=False,
-    params_name="params_r",
+    params_name=None,
     min_flux=None,
     psf_radius=None,
+    background=None,
 ):
     """A dataset prepared for the new model (real image, or a simulated world
     rendered with its surroundings; min_flux as in simulate). psf_radius: the
     sampler's patch radius, if shorter than the fitted model's (default: the
-    cluster's PSF_RADIUS, if it sets one)."""
+    cluster's PSF_RADIUS, if it sets one). background: the sampler's
+    background level, if it is not the pipeline sky's median plus the fitted
+    offset (new_prep's level)."""
     if psf_radius is None:
         psf_radius = patch_radius()
+    if params_name is None:
+        params_name = cluster.named("PRIOR_PARAMS")
     check_rect(rect, allow_target)
     model = pixel_model()
     params = common.load_params(params_name)
@@ -520,27 +571,28 @@ def build_new(
         image = simulate(padded(rect), world, seed, old, world_model(), sky=sky, sat_by_mask=True, min_flux=min_flux).astype(np.float64)  # fmt: skip
     sl, sf = saturated_table(model)
     origin = np.array([rect[0] - PAD, rect[2] - PAD], dtype=np.float64)
-    valid, fixed, level, info = new_prep(image, sky, sat, bad, model, sl - origin, sf, radius=psf_radius)  # fmt: skip
+    valid, fixed, level, info = new_prep(image, sky, sat, bad, model, sl - origin, sf, radius=psf_radius, level=background, row0=origin[0])  # fmt: skip
     inner = (slice(PAD, -PAD), slice(PAD, -PAD))
     d = dict(name=name, rect=rect, world=world, seed=seed, params=params_name, model="new",
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
              fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=psf_radius or model["psf_radius"],
              truths=truths(rect, seed), flux_to_r=1.0, flux_lower_r=float(params["flux_lower"]),
-             params_override=dict(background=level), sat_rule="mask", prep=info)  # fmt: skip
+             params_override=dict(background=level, **row_offset(model, rect[0])), sat_rule="mask", prep=info)  # fmt: skip
     _save(d, name)
     return d
 
 
-def render_new(locs, flux, shape, model, level, rng, known=None):
+def render_new(locs, flux, shape, model, level, rng, known=None, row0=None):
     """An image of stars under the new model: PSF patch, light beyond the
     patch, constant background, the model's noise. known: optional light
-    [H, W] of further stars (the saturated ones), in counts."""
+    [H, W] of further stars (the saturated ones), in counts. row0: the frame
+    row of the image's first row (see FullPsf)."""
     H, W = shape
     cpn = model["counts_per_nmgy"]
     pix_index = np.arange(H * W).reshape(H, W)
     pr, pc = np.nonzero(np.ones((H, W), bool))
     one = np.ones(W)
-    star = ph.design(FullPsf(model), locs, pix_index, one) @ (flux * cpn)
+    star = ph.design(FullPsf(model, row0=row0), locs, pix_index, one) @ (flux * cpn)
     star += (
         pf.radial_columns(pr, pc, locs, flux * cpn, exact=flux > pf.EXACT_FLUX)
         @ model["wing"]
@@ -567,6 +619,7 @@ def build_synthetic(
     latent_pad=None,
     psf_radius=None,
     count_prior="binomial",
+    frame_row=None,
 ):
     """A synthetic image from the new model and its prior (no
     misspecification, except what the preparation itself introduces): the
@@ -583,7 +636,9 @@ def build_synthetic(
     sources to the fixed light.
     count_prior: the slot prior's count distribution, "binomial" or "poisson"
     (smcdet/cells.py); with "poisson" the sources of the region, its ring and
-    the surroundings are one Poisson field (up to the slots' truncation)."""
+    the surroundings are one Poisson field (up to the slots' truncation).
+    frame_row: for a PSF that depends on the frame row, the frame row the
+    image's first row stands for."""
     if psf_radius is None:
         psf_radius = patch_radius()
     from messier_shared.simulate import flux_kwargs, make_layout
@@ -594,6 +649,9 @@ def build_synthetic(
     model = pixel_model()
     params = common.load_params(params_name)
     H, W = shape
+    if model.get("psf_row") is not None and frame_row is None:
+        raise ValueError("this PSF depends on the frame row: frame_row is needed")
+    row0 = None if frame_row is None else frame_row - PAD
     density = SLOT_DENSITY if slot_density is None else slot_density
     P = common.LATENT_PAD if latent_pad is None else latent_pad
     layout = make_layout(params, H, W, tile, round(density * tile * tile), pad=P, count_prior=count_prior)  # fmt: skip
@@ -615,7 +673,7 @@ def build_synthetic(
     tl, tf = locs[0, 0][on].cpu().numpy().astype(np.float64), fluxes[0, 0][on].cpu().numpy().astype(np.float64)  # fmt: skip
     al, af = np.concatenate([tl, ol[out]]), np.concatenate([tf, of[out]])
     level = float(params["background"])
-    image, _ = render_new(al + PAD, af, (H + 2 * PAD, W + 2 * PAD), model, level, rng)
+    image, _ = render_new(al + PAD, af, (H + 2 * PAD, W + 2 * PAD), model, level, rng, row0=row0)  # fmt: skip
     sky = np.full(image.shape, level - model["background_offset"])
     none = np.zeros(image.shape, bool)
     valid, fixed, lv, info = new_prep(image, sky, none, none, model, radius=psf_radius)
@@ -625,7 +683,8 @@ def build_synthetic(
              image=torch.from_numpy(image[inner].astype(np.float32)), valid=torch.from_numpy(valid),
              fixed_light=torch.from_numpy(fixed.astype(np.float32)), psf_radius=psf_radius or model["psf_radius"],
              truths=dict(law=dict(locs=tl, flux=tf, V=np.full(len(tf), np.nan))), flux_to_r=1.0, slot_density=density, latent_pad=P, count_prior=count_prior,
-             flux_lower_r=float(params["flux_lower"]), params_override=dict(background=lv), sat_rule="mask", prep=info)  # fmt: skip
+             flux_lower_r=float(params["flux_lower"]), params_override=dict(background=lv, **row_offset(model, frame_row)), sat_rule="mask", prep=info,
+             frame_row=frame_row)  # fmt: skip
     if save:
         _save(d, name)
     return d

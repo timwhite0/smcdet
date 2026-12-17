@@ -111,6 +111,8 @@ def make_pixel_model(params):
     from smcdet.tempered import PixelModel, TabulatedPixelModel
 
     if "psf_table" in params:  # the model of the misspecification study
+        if params.get("psf_row_tables") is not None and "psf_row_offset" not in params:
+            raise ValueError("this PSF depends on the frame row: the image's psf_row_offset is needed (a dataset's params_override has it)")  # fmt: skip
         return TabulatedPixelModel(
             background=params["background"],
             adu_per_nmgy=params["adu_per_nmgy"],
@@ -119,6 +121,12 @@ def make_pixel_model(params):
             gain=params["gain"],
             dark_variance=params["dark_variance"],
             noise_c=params["noise_c"],
+            # a PSF that depends on the frame row (fit_pixel_model.py), and
+            # the frame row of the image's first row (set by the dataset)
+            psf_row_tables=params.get("psf_row_tables"),
+            psf_row_coef=params.get("psf_row_coef"),
+            psf_row_range=params.get("psf_row_range"),
+            psf_row_offset=params.get("psf_row_offset", 0.0),
         )
     return PixelModel(
         background=params["background"],

@@ -194,10 +194,25 @@ class TabulatedPixelModel(PixelModel):
     photon and read noise, plus a term proportional to the light above the
     background that stands in for errors of the PSF.
 
+    The PSF may depend on the source's row: with psf_row_tables T_1 .. T_q,
+    the table of a source at image row r is
+
+        table + sum_k a_k(x) T_k,   a_k(x) = sum_j psf_row_coef[k, j] x^j,
+        x = (clamp(r + psf_row_offset, lo, hi) - centre) / scale,
+
+    with (lo, hi, centre, scale) = psf_row_range: polynomials in the row of
+    the frame the image was cut from, constant beyond [lo, hi]. Each source is
+    drawn with the PSF of its own row. Without psf_row_tables the PSF is the
+    same everywhere and the arithmetic is unchanged.
+
     Args:
         psf_table: [n, n] spline coefficients, n odd and >= 2 * psf_radius + 5,
             the coefficient of offset (0, 0) in the middle
         adu_per_nmgy: counts per unit flux
+        psf_row_tables: optional [q, n, n], tables like psf_table
+        psf_row_coef: [q, J] polynomial coefficients, constant term first
+        psf_row_range: (lo, hi, centre, scale), frame rows
+        psf_row_offset: frame row of the image's row 0
     """
 
     def __init__(
@@ -209,6 +224,10 @@ class TabulatedPixelModel(PixelModel):
         gain,
         dark_variance,
         noise_c,
+        psf_row_tables=None,
+        psf_row_coef=None,
+        psf_row_range=None,
+        psf_row_offset=0.0,
     ):
         self.background = background
         self.adu_per_nmgy = adu_per_nmgy
@@ -216,16 +235,43 @@ class TabulatedPixelModel(PixelModel):
         self.gain = gain
         self.dark_variance = dark_variance
         self.noise_c = noise_c
-        table = torch.as_tensor(psf_table, dtype=torch.get_default_dtype())
+        self._table = self._crop(psf_table)
+        P = 2 * psf_radius + 1
+        # the table's five column-shifted views [5, P + 4, P] used by patches
+        self._shifted = torch.stack([self._table[:, b : b + P] for b in range(5)])
+        self._row_shifted = None
+        if psf_row_tables is not None:
+            if psf_row_coef is None or psf_row_range is None:
+                raise ValueError("psf_row_tables needs psf_row_coef and psf_row_range")
+            dtype = torch.get_default_dtype()
+            tabs = torch.as_tensor(psf_row_tables, dtype=dtype)
+            self._row_coef = torch.as_tensor(psf_row_coef, dtype=dtype)
+            if tabs.ndim != 3 or self._row_coef.shape[0] != tabs.shape[0]:
+                raise ValueError("psf_row_tables [q, n, n] needs psf_row_coef [q, J]")
+            self._row_range = tuple(float(v) for v in psf_row_range)
+            self.psf_row_offset = float(psf_row_offset)
+            # [1 + q, 5, P + 4, P]: the table's views, then each row table's
+            views = [self._shifted]
+            for k in range(tabs.shape[0]):
+                t = self._crop(tabs[k])
+                views.append(torch.stack([t[:, b : b + P] for b in range(5)]))
+            self._row_shifted = torch.stack(views)
+
+    def _crop(self, table):
+        """Coefficients of offsets -R-2 .. R+2 of a table [n, n]."""
+        table = torch.as_tensor(table, dtype=torch.get_default_dtype())
         c = (table.shape[0] - 1) // 2
-        R = psf_radius
+        R = self.psf_radius
         if table.shape[0] != table.shape[1] or c < R + 2:
             raise ValueError("psf_table must be square, at least 2 * psf_radius + 5")
-        # coefficients of offsets -R-2 .. R+2, and its five column-shifted
-        # views [5, P + 4, P] used by contribution_flat
-        self._table = table[c - R - 2 : c + R + 3, c - R - 2 : c + R + 3].contiguous()
-        P = 2 * R + 1
-        self._shifted = torch.stack([self._table[:, b : b + P] for b in range(5)])
+        return table[c - R - 2 : c + R + 3, c - R - 2 : c + R + 3].contiguous()
+
+    def row_amplitudes(self, rows):
+        """a_k(x) of sources at image rows `rows` [S]: [S, q]."""
+        lo, hi, centre, scale = self._row_range
+        x = ((rows + self.psf_row_offset).clamp(lo, hi) - centre) / scale
+        powers = torch.stack([x**j for j in range(self._row_coef.shape[1])], -1)
+        return powers @ self._row_coef.T
 
     def variance(self, rate):
         star = (rate - self.background).clamp(min=0.0)
@@ -243,7 +289,11 @@ class TabulatedPixelModel(PixelModel):
         a = torch.arange(-2, 3, dtype=locs.dtype)
         kr = _bspline3(t[:, 0:1] - a)  # [S, 5]
         kc = _bspline3(t[:, 1:2] - a)
-        tmp = torch.einsum("sb,bij->sij", kc, self._shifted)  # [S, P + 4, P]
+        if self._row_shifted is None:
+            tmp = torch.einsum("sb,bij->sij", kc, self._shifted)  # [S, P + 4, P]
+        else:  # each source's own mix of the tables
+            g = torch.cat([torch.ones_like(t[:, :1]), self.row_amplitudes(locs[:, 0])], 1)  # fmt: skip
+            tmp = torch.einsum("sk,sb,kbij->sij", g, kc, self._row_shifted)
         out = kr[:, 0, None, None] * tmp[:, 0:P]
         for i in range(1, 5):
             out = out + kr[:, i, None, None] * tmp[:, i : i + P]

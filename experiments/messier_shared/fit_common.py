@@ -66,6 +66,17 @@ def psf_start():
     return getattr(cluster.field(), "PSF_START", reference_point())
 
 
+def psf_row():
+    """The row dependence of the cluster's PSF, if its field.py asks for one
+    (PSF_ROW = dict(degree=, rows=(lo, hi))): dict(degree, range = (lo, hi,
+    centre, scale) for pixfit.row_powers). None otherwise."""
+    row = getattr(cluster.field(), "PSF_ROW", None)
+    if row is None:
+        return None
+    lo, hi = row["rows"]
+    return dict(degree=int(row["degree"]), range=(float(lo), float(hi), (lo + hi) / 2, (hi - lo) / 2))  # fmt: skip
+
+
 def log(*a):
     print(f"[{time.time() - T0:6.0f}s]", *a, flush=True)
 

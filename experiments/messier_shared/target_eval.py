@@ -6,10 +6,10 @@
                                  compare it with the one on disk (must be equal)
     target_eval.py build         prepare the target (data/datasets/
                                  new_real_target.pt) if it is not there, then
-                                 write study.TARGET_DATA: the same pixels,
-                                 masks and fixed light with the density and
-                                 background of study.PARAMS; refuses to
-                                 overwrite
+                                 write study.TARGET_DATA: the same pixels and
+                                 masks with the density and background of
+                                 study.PARAMS, the fixed light computed above
+                                 that background; refuses to overwrite
     target_eval.py check         checks of the inputs (no sampler output)
     target_eval.py launch --gpu G  run the chosen configuration, one seed
 
@@ -38,12 +38,13 @@ from messier_shared.common import load_params  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
 SHARED = os.path.dirname(os.path.abspath(__file__))
-PREPARED = "new_real_target"  # with the field-wide prior and background
+PREPARED = cluster.named("TARGET_PREPARED")  # with the field-wide prior and background
+PRIOR = cluster.named("PRIOR_PARAMS")
 from messier_shared.study import OFFICIAL as CONFIG  # noqa: E402
 from messier_shared.study import PARAMS  # noqa: E402
 from messier_shared.study import TARGET_DATA as NAME  # noqa: E402
 
-DEV = ("new_real_dense", "new_real_sparse")
+DEV = tuple(cluster.named("DEV_PREFIX") + w for w in ("dense", "sparse"))
 # the prior the target's must equal (the cluster's TARGET_PRIOR; default M71's)
 PLAN = getattr(
     cluster.field(),
@@ -55,8 +56,8 @@ PLAN = getattr(
 def prior_name(name):
     """The prior of a dataset: a development window's own (data/params_r_<window>.pkl,
     for a cluster whose prior depends on the region) when there is one."""
-    own = f"params_r_{name[len('new_real_') :]}"
-    return own if os.path.exists(cluster.data(f"{own}.pkl")) else "params_r"
+    own = f"{PRIOR}_{name[len(cluster.named('DEV_PREFIX')) :]}"
+    return own if os.path.exists(cluster.data(f"{own}.pkl")) else PRIOR
 
 
 def path(name):
@@ -99,8 +100,8 @@ def test_build():
     tmp = "tmp_check_dense"
     assert not os.path.exists(path(tmp))
     try:
-        new = rd.build_new(tmp, rg.DEV_DENSE, params_name=prior_name("new_real_dense"))
-        old = load("new_real_dense")
+        new = rd.build_new(tmp, rg.DEV_DENSE, params_name=prior_name(DEV[0]))
+        old = load(DEV[0])
         new["name"] = old["name"]
         bad = same(old, new)
     finally:
@@ -119,11 +120,14 @@ def build():
         rd.build_new(PREPARED, rg.TEST, allow_target=True)
     src = load(PREPARED)
     level = float(load_params(PARAMS)["background"])
-    d = dict(src, name=NAME, params=PARAMS, params_override=dict(src["params_override"], background=level))  # fmt: skip
-    rd._save(d, NAME)
+    # prepared again, so that the star light the fixed light is computed from
+    # is what stands above the sampler's background
+    d = rd.build_new(NAME, rg.TEST, allow_target=True, params_name=PARAMS, background=level)  # fmt: skip
     changed = same(src, load(NAME))
     print("differs from the prepared target in", changed)
-    assert {"/name", "/params"} <= set(changed) <= {"/name", "/params", "/params_override/background"}  # fmt: skip
+    moved = {"/params_override/background", "/fixed_light", "/prep/wing"}
+    assert {"/name", "/params"} <= set(changed) <= {"/name", "/params"} | moved
+    assert (level == src["params_override"]["background"]) == (not set(changed) & moved)
     assert before == {n: md5(path(n)) for n in DEV}
     print(f"built {NAME}: rect {d['rect']}, image {tuple(d['image'].shape)}; development datasets unchanged")  # fmt: skip
 
@@ -167,12 +171,12 @@ def check():
         "sat_rule",
     )
     for n, e in dev.items():
-        report(f"settings equal to {n}", all(d[k] == e[k] for k in keys) and set(d) == set(e) and list(d["params_override"]) == ["background"], ", ".join(f"{k}={d[k]}" for k in keys))  # fmt: skip
+        report(f"settings equal to {n}", all(d[k] == e[k] for k in keys) and set(d) == set(e) and set(d["params_override"]) == set(e["params_override"]) <= {"background", "psf_row_offset"}, ", ".join(f"{k}={d[k]}" for k in keys))  # fmt: skip
         report(f"prior file of {n} as designed", e["params"] == prior_name(n), e["params"])  # fmt: skip
     report("prior file of the target", d["params"] == PARAMS, d["params"])
-    p, p0 = load_params(d["params"]), load_params("params_r")
+    p, p0 = load_params(d["params"]), load_params(PRIOR)
     moved = same(p0, p)
-    report("only the density and background differ from params_r", set(moved) <= {"/counts_rate", "/background"}, ", ".join(moved))  # fmt: skip
+    report(f"only the density and background differ from {PRIOR}", set(moved) <= {"/counts_rate", "/background"}, ", ".join(moved))  # fmt: skip
     report("the dataset's background is the parameter file's", d["params_override"]["background"] == float(p["background"]), f"{p['background']:.3f}")  # fmt: skip
     report("prior as in the plan", all(abs(p[k] - v) < 1e-4 for k, v in PLAN.items()), f"density {p['counts_rate']:.5f}, flux limit {p['flux_lower']:.4f}, noise term {p['noise_c']:.4f}")  # fmt: skip
     report("image and fixed light finite", bool(torch.isfinite(d["image"]).all() and torch.isfinite(d["fixed_light"]).all()))  # fmt: skip

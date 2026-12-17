@@ -8,7 +8,10 @@ the truth conversion under it.
 The model was chosen for M71 by held-out pixel log-likelihood
 (experiments/m71/misspec_stepB.py): an empirical PSF
 (cubic B-spline core, radial wings) and Gaussian noise with variance
-rate / gain + dark + (c x star light)^2.
+rate / gain + dark + (c x star light)^2. A cluster whose field.py sets
+PSF_ROW gets a PSF whose core depends on the star's frame row
+(pixfit.RowCore), fitted after the single PSF and used in everything that
+follows: the noise, the fluxes and the conversion.
 
 Flux convention: a star's flux is its light within the (2 x 16 + 1)^2 pixels
 around it (the sampler's PSF patch sums to one); light farther out is "wing"
@@ -34,6 +37,7 @@ from messier_shared import cluster  # noqa: E402
 from messier_shared import fit_common as mc  # noqa: E402
 from messier_shared import photometry as ph  # noqa: E402
 from messier_shared import pixfit as pf  # noqa: E402
+from messier_shared import regions as rg  # noqa: E402
 from messier_shared.fit_common import block_bootstrap, mad, robust_poly  # noqa: E402
 
 HERE = cluster.root()  # the cluster's folder (run from it, or set SMCDET_CLUSTER)
@@ -58,6 +62,18 @@ def main():
     core0 = pf.SplineCore.from_image(ph.KLPsfRenderer().kl.at(*mc.psf_start()), 9)
     # saturated stars: wing fluxes held at the catalog's (checked below)
     core, w, locs = pf.fit_empirical(S, T, core0, S["pix"], free, tied, shift, rounds=5, log=mc.log, fit_sat=False)  # fmt: skip
+    single = core  # the PSF's table and its normalisation are this core's
+    row = mc.psf_row()
+    if row is not None:
+        # the core's shape as a function of the star's frame row
+        mc.log(f"row dependence of the PSF: three shape terms, polynomials of degree {row['degree']} in the row over {row['range'][:2]}")  # fmt: skip
+        core, locs, row_se = pf.fit_row_terms(S, T, single, w, S["pix"], free, tied, shift, locs, row["range"], row["degree"], log=mc.log)  # fmt: skip
+        at = np.linspace(row["range"][0], row["range"][1], 5)
+        peaks = [float(pf.psf_patch(core.at(r), w, 4).max()) for r in at]
+        sums = [float(pf.psf_patch(core.at(r), w, RADIUS).sum()) for r in at]
+        rep["psf_row"] = dict(theta=core.theta.tolist(), se=row_se.tolist(), range=list(row["range"]), degree=row["degree"], rows=at.tolist(),
+                              amplitudes=core.amplitudes(at).tolist(), peak=peaks, patch_sum=sums)  # fmt: skip
+        mc.log("   at rows " + " ".join(f"{r:.0f}" for r in at) + ": peak " + " ".join(f"{p:.4f}" for p in peaks) + "; patch sum " + " ".join(f"{v:.5f}" for v in sums))  # fmt: skip
 
     # noise: held-out residuals (pixel parities) over all blocks
     Tm = dict(T, locs=locs)
@@ -88,12 +104,15 @@ def main():
     # saturated stars: wing flux against the catalog's (their cores are masked)
     si = np.nonzero(T["saturated"])[0]
     sat = []
+    ring = (
+        rg.sat_mask()
+    )  # the ring of pixels a saturated star is checked on starts at the mask
     for q in si:
         dq = np.hypot(pr + 0.5 - locs[q, 0], pc + 0.5 - locs[q, 1])
-        sat.append(dict(loc=T["locs"][q].tolist(), catalog=float(T["guess"][q]), fitted=float(of["flux"][q]), npix=int(((dq >= 10) & (dq < 30)).sum())))  # fmt: skip
+        sat.append(dict(loc=T["locs"][q].tolist(), catalog=float(T["guess"][q]), fitted=float(of["flux"][q]), npix=int(((dq >= ring) & (dq < ring + 20)).sum())))  # fmt: skip
     ratio = np.array([e["fitted"] / e["catalog"] for e in sat if e["catalog"] > 0 and e["npix"] > 600])  # fmt: skip
     rep["saturated"] = dict(stars=sat, n=int(len(ratio)), ratio_median=float(np.median(ratio)), ratio_quartiles=np.percentile(ratio, [25, 75]).tolist(), log_sd=float(np.std(np.log(ratio[ratio > 0]))))  # fmt: skip
-    mc.log(f"saturated stars seen through >= 600 pixels at 10-30 px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
+    mc.log(f"saturated stars seen through >= 600 pixels at {ring}-{ring + 20} px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
 
     # the conversion V -> r under this PSF (same selection as step 1)
     flux, cat_locs = o["flux"][:n], S["cat"]["locs"]
@@ -145,17 +164,20 @@ def main():
         json.dump(law, f, indent=1)
 
     # the PSF as one spline over the patch, and the wing beyond it
-    patch = pf.psf_patch(core, w, RADIUS + 4)
+    # (for a PSF that depends on the row this is the part that does not; the
+    # row terms are tables of their own, pixfit.row_tables)
+    patch = pf.psf_patch(single, w, RADIUS + 4)
     table = ndimage.spline_filter(patch, order=3, mode="mirror")
     whole = pf.SplineCore(table)
-    chk = max(np.abs(pf.psf_patch(whole, None, RADIUS, p) - pf.psf_patch(core, w, RADIUS, p)).max() for p in ((0.5, 0.5), (0.2, 0.9), (0.99, 0.01)))  # fmt: skip
+    chk = max(np.abs(pf.psf_patch(whole, None, RADIUS, p) - pf.psf_patch(single, w, RADIUS, p)).max() for p in ((0.5, 0.5), (0.2, 0.9), (0.99, 0.01)))  # fmt: skip
     encl = {r: float(patch[np.hypot(*(np.mgrid[-RADIUS - 4 : RADIUS + 5, -RADIUS - 4 : RADIUS + 5])) <= r].sum()) for r in (2, 3, 4, 6, 8, 12, 16)}  # fmt: skip
     rr = np.arange(0, 170.0)
     far = float((2 * np.pi * rr * pf.wing_value(w, rr))[rr > RADIUS].sum())
-    rep["psf"] = dict(peak=float(patch.max()), patch_sum=float(pf.psf_patch(core, w, RADIUS).sum()), enclosed=encl, light_beyond_16=far, single_spline_error=float(chk / patch.max()))  # fmt: skip
+    rep["psf"] = dict(peak=float(patch.max()), patch_sum=float(pf.psf_patch(single, w, RADIUS).sum()), enclosed=encl, light_beyond_16=far, single_spline_error=float(chk / patch.max()))  # fmt: skip
     mc.log(f"PSF: peak {patch.max():.4f}; enclosed flux {encl}; light beyond 16 px: {100 * far:.1f}% of the flux; one spline for core + wing reproduces it to {100 * chk / patch.max():.3f}% of the peak")  # fmt: skip
     model = dict(
-        psf_table=table, psf_radius=RADIUS, core_coef=core.coef, wing_knots=pf.KNOTS, wing=w,
+        psf_table=table, psf_radius=RADIUS, core_coef=single.coef, wing_knots=pf.KNOTS, wing=w,
+        psf_row=None if row is None else dict(theta=core.theta, range=tuple(row["range"]), degree=row["degree"]),
         gain=g, dark_variance=dv, noise_c=noise["c"], counts_per_nmgy=float(1 / np.median(F["calib"])),
         background_offset=float(o["block_bg"][0]), astrometry=json.load(open(os.path.join(OUT, "step1.json")))["astrometry"],
         sat_default=pf.SAT_DEFAULT, sat_log_sd=rep["saturated"]["log_sd"], colour_law=law,
