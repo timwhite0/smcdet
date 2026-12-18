@@ -198,7 +198,7 @@
 \newcommand{\algorithmspace}{\vspace{3pt}}
 \newcommand{\padvert}{\thinspace \vert \thinspace}
 \usepackage{tikz,pgfplots}
-\usetikzlibrary{calc,positioning,external,shapes.geometric,bending,fit}
+\usetikzlibrary{calc,positioning,external,shapes.geometric,bending,fit,patterns}
 % \tikzexternalize
 % \pgfplotsset{compat=1.18}
 \definecolor{steelblue}{HTML}{4682B4}
@@ -302,7 +302,7 @@ We observe an $H{\times}W$-pixel image $x$ of a crowded starfield and aim to inf
 
 \subsection{A Prior over Catalogs} \label{smc:model:prior}
 
-The number of stars in an image is unknown, so the dimension of a catalog is random. Following \cite{collin2025kilo}, we avoid a transdimensional latent space by representing every catalog with the same number of source slots, $d$, some of which may be empty. Slot $i$ has a location $\ell_i$ and a flux $f_i$. If $f_i > 0$, the slot is ``on'' and describes a star; if $f_i = 0$, it is ``off'' and contributes no light. The catalog is $z = \{(\ell_i, f_i)\}_{i=1}^d$, and the number of stars in it is the number of slots that are on.
+The number of stars in an image is unknown, so the dimension of a catalog is random. As in \cite{collin2025kilo}, we avoid a transdimensional latent space by representing every catalog with the same number of source slots, $d$, some of which may be empty. Slot $i$ has a location $\ell_i$ and a flux $f_i$. If $f_i > 0$, the slot is ``on'' and describes a star; if $f_i = 0$, it is ``off'' and contributes no light. The catalog is $z = \{(\ell_i, f_i)\}_{i=1}^d$, and the number of stars in it is the number of slots that are on.
 
 Stars just outside the image can contribute light to pixels inside it. Thus, we define the prior on a region $\mathcal{D}$ that extends a few pixels beyond the image on every side. We partition $\mathcal{D}$ into rectangular cells $A_1, \ldots, A_Q$ and assign $S_q$ slots to cell $A_q$. Let $s_q$ denote the number of these slots that are on. The cells are independent, and the prior density of the slots in cell $q$ is
 \begin{equation} \label{eq:prior}
@@ -365,13 +365,13 @@ The posterior $p(z \padvert x) \propto p(z) \thinspace p(x \padvert z)$ is a dis
 
 \section{Spatially Autoregressive Sequential Monte Carlo} \label{smc:sar}
 
-\begin{stubnote}
-    \item Overview of the section: the image is partitioned into tiles; the posterior is sampled tile by tile, each tile by an SMC sampler conditional on the tiles already sampled. The sampler is autoregressive over space in the sense of the chain rule over tiles (\autoref{smc:sar:tiles}).
-\end{stubnote}
+Sampling the catalog of a large image all at once is difficult, as the latent space has thousands of dimensions and the posterior has many modes. However, a star only affects nearby pixels, so distant parts of the catalog are nearly independent given the stars between them. We exploit this structure by partitioning the image into tiles and sampling the catalog tile by tile.
+
+In this section, we review sequential Monte Carlo samplers (\autoref{smc:sar:smcsamplers}), factorize the posterior over tiles (\autoref{smc:sar:tiles}), describe the sampler for a single tile (\autoref{smc:sar:tile}), and explain how the tiles are combined into joint catalogs of the whole image (\autoref{smc:sar:conditioning}).
 
 \subsection{Sequential Monte Carlo Samplers} \label{smc:sar:smcsamplers}
 
-The probabilistic approach to object detection requires one to infer, for each plausible number of imaged objects, the posterior distribution $p(z \padvert x)$ of latent random positions and properties $z \in \mathcal{Z}$ conditional on observed pixel intensities $x \in \mathcal{X}$. We assume that the joint density $p(x, z) = p(z) p(x \padvert z)$ can be computed for any $z$. We also assume that $z$ is high-dimensional and $p(z \padvert x)$ is multimodal, so the marginal likelihood $p(x) = \int p(x, z) dz$ is intractable and $p(z \padvert x)$ cannot be directly evaluated or sampled from. As such, it is common to approximate the posterior using Monte Carlo methods such as Markov chain Monte Carlo (MCMC), parallel tempering (PT), or importance sampling (IS) \citep{brooks2011handbook, geyer1991markov, neal2001annealed}. These algorithms generate samples that are approximately distributed according to the posterior and can be used to estimate expectations $E_{p(z \padvert x)}[f(z)] = \int f(z) p(z \padvert x) dz$ for functionals $f:\mathcal{Z} \rightarrow \mathbb{R}$. However, MCMC algorithms typically cannot be parallelized and do not enable straightforward estimation of the marginal likelihood $p(x)$, while naive implementations of PT and IS often result in low effective sample sizes \citep{dai2022invitation}.
+The normalizing constant of the posterior, $p(x) = \int p(z) \thinspace p(x \padvert z) \thinspace dz$, is intractable, so $p(z \padvert x)$ cannot be evaluated or sampled from directly. Markov chain Monte Carlo (MCMC), parallel tempering (PT), and importance sampling (IS) are common alternatives \citep{brooks2011handbook, geyer1991markov, neal2001annealed}. These algorithms generate samples that are approximately distributed according to the posterior and can be used to estimate expectations $E_{p(z \padvert x)}[f(z)]$ for functionals $f:\mathcal{Z} \rightarrow \mathbb{R}$. However, a single MCMC chain is inherently sequential and can become trapped in one mode of a multimodal posterior, while naive implementations of PT and IS often result in low effective sample sizes \citep{dai2022invitation}.
 
 Sequential Monte Carlo (SMC) methods are an increasingly popular class of algorithms for approximating distributions and their normalizing constants, and they alleviate many of the shortcomings of MCMC, PT, and IS \citep{chopin2020}. An extension of sequential importance sampling \citep{naesseth2019elements}, SMC approximates a sequence of target distributions with empirical distributions formed by weighted samples, or particles. SMC algorithms were initially proposed as particle filters for settings in which the sequence of target distributions is indexed by time \citep{gordon1993novel, carpenter1999improved, doucet2001introduction}. However, they have subsequently been generalized to arbitrary sequences of auxiliary distributions that bridge from a tractable initial distribution to a single target distribution. In this setting, they are referred to as sequential Monte Carlo samplers \citep{del2006sequential}. When the target distribution is the posterior $p(z \padvert x)$, a common choice of auxiliary densities is the so-called likelihood-tempered sequence $p_{\tau_t}(z \padvert x) \propto p(z) p(x \padvert z)^{\tau_t}$, where $t$ indexes a sequence of $T$ temperatures $0 = \tau_0 < \cdots < \tau_T = 1$. Thus, $p_0(z \padvert x)$ coincides with the prior $p(z)$ and $p_1(z \padvert x)$ coincides with the posterior $p(z \padvert x)$ \citep{dai2022invitation}.
 
@@ -380,10 +380,14 @@ Sequential Monte Carlo (SMC) methods are an increasingly popular class of algori
 
 After the final iteration, the particles are resampled once more. The resulting equally weighted particles $\{z^n\}_{n=1}^N$ form an empirical posterior approximation $\widehat{p}(z \padvert x) = \frac{1}{N} \sum_{n=1}^N \delta_{z^n}(dz)$ that converges to $p(z \padvert x)$ as $N \rightarrow \infty$ \citep{chopin2020}. Consequently, they provide consistent Monte Carlo estimates $\frac{1}{N} \sum_{n=1}^N f(z^n)$ of expectations $E_{p(z \padvert x)}[f(z)]$ of suitable functionals $f$.
 
-\begin{stubnote}
-    \item The first paragraph above is from the previous draft and motivates SMC partly by its estimate of the marginal likelihood, which spatially autoregressive SMC does not use; to be revised.
-    \item Adaptive temperatures: each step $\delta$ is the largest for which the effective sample size of the incremental weights is at least $N/2$, found by bisection \citep{chopin2020}.
-\end{stubnote}
+We choose the temperatures adaptively. Each step is the largest for which the effective sample size of the incremental weights is at least $N/2$ \citep{chopin2020}.
+
+\begin{draftnotes}
+    \item \textbf{What was kept.} The second to fourth paragraphs are nearly unchanged from the previous draft. The motivation based on the marginal likelihood was removed, as the sampler no longer uses it (the code still computes it).
+    \item \textbf{Choices in \autoref{algorithm:smc}.} Multinomial resampling at every iteration, not only when the effective sample size is low; step sizes found by bisection; each tile and history keeps its own temperature schedule. Code: \texttt{TemperedSMC} in \texttt{smcdet/tempered.py}.
+    \item \textbf{Number of temperatures in the target runs.} Median number of steps per SMC run, from the first color to the last: about 53, 43, 41 and 29 for M71; 69, 61, 57 and 49 for M2.
+    \item \textbf{Tests.} The sampler is checked against known answers in \texttt{tests/} (for example \texttt{test\_tempered.py}, \texttt{test\_spikeslab.py}, \texttt{test\_poisson\_count.py}).
+\end{draftnotes}
 
 
 
@@ -444,41 +448,110 @@ After the final iteration, the particles are resampled once more. The resulting 
 
 \subsection{Tiles and the Chain-Rule Factorization} \label{smc:sar:tiles}
 
-\begin{stubnote}
-    \item Partition of the image into $J$ square tiles, each assigned one of four colors $c(j) \in \{1, 2, 3, 4\}$ in a checkerboard pattern, so that the sources of two tiles of one color do not light each other's pixels (\autoref{fig:tiles}). $\mathcal{J}_c$: the tiles of color $c$.
-    \item Notation: $z_j$, the latent variables of the slots in tile $j$, so that $z = (z_1, \ldots, z_J)$; $z_{<c} = \{z_j : c(j) < c\}$, those of the tiles of earlier colors.
-    \item Chain rule over colors: $p(z \padvert x) = \prod_{c=1}^{4} p(z_{\mathcal{J}_c} \padvert z_{<c}, x)$. Each factor is approximated by a product over the tiles of the color, each tile using only the pixels $x_j$ of its window (the tile enlarged by the image padding): $p(z_{\mathcal{J}_c} \padvert z_{<c}, x) \approx \prod_{j \in \mathcal{J}_c} p(z_j \padvert z_{<c}, x_j)$.
-    \item Latent padding: $u_j$, the latent variables of slots outside tile $j$, within the latent padding of the tile, that belong to tiles of later colors. They light the window and are sampled jointly with $z_j$, then discarded; the tile's target is $p(z_j, u_j \padvert z_{<c}, x_j) \propto p(z_j) \thinspace p(u_j) \thinspace p(x_j \padvert z_j, u_j, z_{<c})$.
-    \item Conditions under which the approximation is accurate (image padding and latent padding relative to the PSF), with reference to the conditional independence of distant tiles in \cite{regier2025inprep}.
-\end{stubnote}
+We partition the image into $J$ square tiles and assign each tile $j$ one of four colors $c(j) \in \{1, 2, 3, 4\}$ in a checkerboard pattern (\autoref{fig:tiles}), as in \cite{regier2025inprep}. Two tiles of the same color are always separated by at least one tile of another color. Let $z_j$ denote the latent variables of the slots in tile $j$, so $z = (z_1, \ldots, z_J)$. Slots just outside the image belong to the nearest tile. Let $\mathcal{J}_c$ be the set of tiles of color $c$, and let $z_{<c} = \{z_j : c(j) < c\}$ be the latent variables of the tiles of earlier colors.
+
+By the chain rule, the posterior factorizes over colors as
+\begin{equation} \label{eq:chainrule}
+    p(z \padvert x) = \prod_{c=1}^4 p(z_{\mathcal{J}_c} \padvert z_{<c}, x).
+\end{equation}
+This factorization is exact. We approximate each factor by a product over the tiles of the color,
+\begin{equation} \label{eq:tileapprox}
+    p(z_{\mathcal{J}_c} \padvert z_{<c}, x) \approx \prod_{j \in \mathcal{J}_c} p(z_j \padvert z_{<c}, x_j),
+\end{equation}
+where $x_j$ is the window of pixels consisting of tile $j$ and a margin around it, which we call the \textit{image padding}. The approximation makes two assumptions: tiles of the same color are conditionally independent, and pixels outside the window carry no further information about $z_j$. Both are reasonable when the tiles and the window are large relative to the PSF.
+
+The pixels in the window also contain light from stars outside tile $j$. Stars in tiles of earlier colors have already been sampled, so their light is known. Stars in tiles of later colors have not. If they were ignored, the sampler would attribute their light to spurious stars in tile $j$. Thus, we introduce temporary latent variables $u_j$ for the slots in later-color tiles that lie within a fixed distance of the window, which we call the \textit{latent padding}. We sample $u_j$ jointly with $z_j$ from
+\begin{equation} \label{eq:tiletarget}
+    p(z_j, u_j \padvert z_{<c}, x_j) \propto p(z_j) \thinspace p(u_j) \thinspace p(x_j \padvert z_j, u_j, z_{<c})
+\end{equation}
+and then discard $u_j$. This leaves a sample of $z_j$ in which the unknown neighboring stars have been marginalized out. The discarded stars are sampled again when their own tiles are visited.
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{0.7\textwidth}{2.8in}{fig:tiles}
-\caption[Partition of an image into tiles]{\textbf{Placeholder.} The partition of an image into tiles of four colors, and for one tile its pixel window (the tile and its image padding) and its latent padding.}
+\begin{tikzpicture}[scale=1.35]
+    \foreach \i in {0,...,4} { \foreach \j in {0,...,4} {
+        \pgfmathtruncatemacro{\k}{mod(\i,2)==0 ? (mod(\j,2)==0 ? 1 : 4) : (mod(\j,2)==0 ? 2 : 3)}
+        \ifcase\k\or\def\tilecolor{steelblue}\or\def\tilecolor{indianred}\or\def\tilecolor{mediumseagreen}\or\def\tilecolor{burlywood}\fi
+        \fill[\tilecolor!45] (\j,-\i) rectangle ++(1,-1);
+        \draw[white, line width=1pt] (\j,-\i) rectangle ++(1,-1);
+        \node at (\j+0.5,-\i-0.5) {\k};
+    }}
+    % tile at row 1, column 2 (color 2); tile side 16 pixels = 1 unit
+    \fill[pattern=north east lines, pattern color=black!60] (1.25,-0.25) rectangle (2,-2.75);
+    \fill[pattern=north east lines, pattern color=black!60] (3,-0.25) rectangle (3.75,-2.75);
+    \draw[very thick] (2,-1) rectangle (3,-2);
+    \draw[very thick, dashed] (1.75,-0.75) rectangle (3.25,-2.25);
+    \begin{scope}[shift={(5.5,-1.1)}]
+        \draw[very thick] (0,0) rectangle (0.45,-0.3); \node[anchor=west] at (0.6,-0.15) {\small Tile $j$ (here, color 2)};
+        \draw[very thick, dashed] (0,-0.7) rectangle (0.45,-1.0); \node[anchor=west] at (0.6,-0.85) {\small Pixel window $x_j$ (image padding)};
+        \fill[pattern=north east lines, pattern color=black!60] (0,-1.4) rectangle (0.45,-1.7); \node[anchor=west] at (0.6,-1.55) {\small Temporary variables $u_j$ (latent padding)};
+    \end{scope}
+\end{tikzpicture}
+\caption[Partition of an image into tiles]{The partition of an image into tiles of four colors, which are sampled in the order 1 to 4. For one tile of color 2 (solid outline), the dashed line marks its pixel window. The hatched regions, in tiles of colors 3 and 4, hold the temporary latent variables $u_j$. The tiles of color 1 above and below have already been sampled, so their light is known. Drawn to scale for tiles of $16{\times}16$ pixels, image padding of 4 pixels, and latent padding of 8 pixels.}
 \label{fig:tiles}
 \end{figure}
+
+\begin{draftnotes}
+    \item \textbf{Relation to \cite{regier2025inprep}.} That paper introduced the spatially autoregressive checkerboard factorization, for a variational distribution fitted by a neural network. We use the same factorization but sample each factor with SMC, so there is no network to train and no variational family, at a much higher cost per image. The name of our method should credit it. Its arXiv version is 2510.03074; check the title and the entry in \texttt{references.bib}.
+    \item \textbf{Conditional independence.} Its Proposition 1: two sets of tiles whose indices differ by at least $2R/T + 1$ are conditionally independent in the posterior given all other tiles, where $R$ is the PSF radius and $T$ the tile side. Same-color tiles differ by at least 2, so the condition is $R \leq T/2 = 8$ pixels. M2's patch radius of 8 satisfies it. M71's radius of 16 does not, although 98\% of a star's light falls within 8 pixels.
+    \item \textbf{Limits of that argument.} The proposition conditions on \emph{all} other tiles. This is the situation only for color 4. For colors 1 to 3 we condition on the earlier colors alone, so some dependence between same-color tiles passes through the tiles not yet sampled and is ignored.
+    \item \textbf{Widths.} Tiles of $16{\times}16$ pixels, image padding 4, latent padding 8. The latent padding is measured from the edge of the window, so $u_j$ reaches 12 pixels from the tile. The same two widths apply in every direction, and the latent padding also applies at the edge of the image. Same-color tiles can be sampled separately only if image padding plus latent padding is at most the tile side (here $12 \leq 16$). Code: \texttt{cond\_window} and \texttt{cond\_pad\_slots} in \texttt{smcdet/cells.py}.
+    \item \textbf{What is neglected for M71.} Light between 8 and 16 pixels from stars that are neither sampled nor in $u_j$. For M2 the patch ends at 8 pixels, so $u_j$ covers every later-color star that can light the window.
+    \item \textbf{Size of the problem for an interior tile.} Slots in $z_j$ plus $u_j$, by color: M71 $40 + (212, 152, 60, 0)$; M2 $128 + (672, 480, 192, 0)$. The first color is the hardest, as it knows nothing about its neighbors: it took 45\% (M71) and 55\% (M2) of the target runs' time. The last color has no temporary variables.
+    \item \textbf{Number of tiles.} M71's target has 200 tiles, 50 per color. M2's has 49: 16, 12, 9 and 12.
+    \item \textbf{Why 16-pixel tiles} (12 synthetic M71 images, earlier settings; \autoref{fig:appdx:synth_tiling}). Ratio of inferred to true counts at magnitude 19--23: 1.16 with 8-pixel tiles and both paddings 4; 1.10 with 16-pixel tiles and the same paddings; 1.05 (standard error 0.01) with 16-pixel tiles and latent padding 8. Latent padding 12 gave 1.04 at 1.4 times the cost.
+    \item \textbf{Why image padding} (32 images; \autoref{fig:appdx:synth_settings}). Without it the ratio rose from 1.07 to 1.13, mostly from extra stars within 2 pixels of tile boundaries, as a star near a boundary can be placed on either side.
+    \item \textbf{Pixels are used in more than one window.} This is not double counting: each factor in \autoref{eq:chainrule} conditions on the whole image, and the window approximates it.
+\end{draftnotes}
 
 
 \subsection{Sampling One Tile} \label{smc:sar:tile}
 
-\begin{stubnote}
-    \item The likelihood-tempered SMC sampler of \autoref{algorithm:smc} applied to one tile's slots and its latent padding, with adaptive temperatures.
-    \item Mutation: sweeps of Metropolis--Hastings updates, one slot at a time; random-walk moves of locations and log fluxes with step sizes scaled by the Fisher information, and redraws from the prior that switch slots on and off.
-    \item Tuning: number of particles, number of sweeps.
-\end{stubnote}
+We sample from \autoref{eq:tiletarget} with the likelihood-tempered SMC sampler in \autoref{algorithm:smc}. Each particle is a candidate catalog for the tile and its latent padding. The particles are drawn from the prior and gradually conditioned on the pixels in the window.
+
+The MCMC kernel in the mutation step consists of several sweeps of Metropolis-Hastings updates. Each sweep visits every slot once and applies one of two moves, chosen at random.
+
+The first is a random walk that perturbs the location and log flux of a star. It applies only to slots that are on. The appropriate step size depends on the star, as the location of a bright star is known to a small fraction of a pixel, while that of a faint star is not. Thus, we scale the steps by the Fisher information. For a star with flux $f$ at temperature $\tau$, the step size for each parameter is proportional to $(\tau \thinspace I(f))^{-1/2}$, where $I(f)$ is the Fisher information about that parameter for an isolated star.
+
+The second move redraws the slot from its marginal prior. This can turn a slot on, turn it off, or relocate its star anywhere in the cell. It therefore plays the role of the birth and death moves in transdimensional samplers, but the dimension of the latent space does not change.
+
+Both moves leave the tempered posterior invariant. Because a star's light is confined to its PSF patch, each update only requires adding and subtracting the light of one star. The particles are updated in parallel on a GPU.
+
+\begin{draftnotes}
+    \item \textbf{Move probabilities.} Redraw with probability 0.25, random walk with probability 0.75. A random walk chosen for an off slot leaves it unchanged. 10 sweeps per temperature.
+    \item \textbf{Random walk.} Truncated Gaussian steps on the two coordinates (within the slot's cell) and on log flux (within the flux limits), with scale $1.4 / \sqrt{\tau I(f)}$, capped at 1 pixel and at 1 in log flux. The constant 1.4 is about $2.4/\sqrt{3}$, the usual scaling for three coordinates. The step size depends on the current flux, so the proposal is not symmetric and its density ratio enters the acceptance probability. $I(f)$ is tabulated once on a grid of 96 fluxes for a star at a pixel center on the plain background, so it ignores crowding. This affects efficiency, not correctness.
+    \item \textbf{Why scaled steps.} With fixed steps (0.1 pixel, 0.3 in log flux), bright stars almost never moved and the sampler overcounted by 4 to 5\%, even when every neighboring tile was set to the truth. Scaling removed this at no extra cost.
+    \item \textbf{Acceptance of a redraw.} The slot is proposed on with probability $q = \mu|A|/S$. The acceptance ratio is the tempered likelihood ratio, multiplied by $(S - \mu|A|)/(S - s)$ when a slot is switched on and $(S - s + 1)/(S - \mu|A|)$ when one is switched off, where $s$ is the number of slots on in the cell before the move. This factor comes from the Poisson count prior and would be 1 under the binomial prior.
+    \item \textbf{Stars cannot cross cell walls by random walk.} A star near a wall moves to the other side only if one slot turns off and another turns on. A dedicated crossing move was considered and not added.
+    \item \textbf{Why a redraw and not explicit birth and death moves.} The redraw is simpler, and the prior already gives each slot a sensible probability of being on.
+    \item \textbf{Acceptance rates} at the final temperature, averaged over all updates including those that change nothing: about 0.9 for M71 and 0.75 to 0.85 for M2. They are dominated by off slots, so they are not evidence of good mixing and should not be quoted without that caveat.
+    \item \textbf{Number of sweeps} (32 synthetic M71 images, 50 histories of 50 particles). 20 sweeps instead of 10 lowered the count ratio at magnitude 19--23 from 1.07 to 1.04 and improved flux coverage from 0.891 to 0.899, at 1.8 times the cost. We chose 10.
+    \item \textbf{Batching.} Tiles of one color, and the histories of each tile, run together as one batch, padded to a common number of slots and window size. M71's target used batches of 25 tiles to fit in memory.
+\end{draftnotes}
 
 
 \subsection{Conditioning on Earlier Tiles} \label{smc:sar:conditioning}
 
-\begin{stubnote}
-    \item For each color after the first, $K$ joint catalogs of the earlier tiles (histories) are drawn, and $M$ particles are run conditional on each; the output is $KM$ joint catalogs of the whole image.
-    \item How the $K$ histories are drawn: at random from the first color's population, and thereafter one from each of the $K$ groups of $M$ catalogs, so that no earlier draw is lost.
-    \item What conditioning means for the likelihood: the light of the history's sources is added to the expected intensity of the window as a known image.
-    \item Why earlier tiles are not reweighted by later tiles.
-    \item Consequences for the number of distinct draws per tile (about $K$ for all but the last color), and cost.
-    \item The complete procedure (\autoref{algorithm:sar}).
-\end{stubnote}
+Sampling the first color is straightforward, since its tiles do not depend on any others. We run an independent SMC sampler with $KM$ particles for each tile. After a random permutation, the $n$th particles of these tiles are combined to form the $n$th joint catalog of the first color.
+
+For each later color, the target in \autoref{eq:tiletarget} depends on $z_{<c}$, the catalog of the tiles sampled so far. We draw $K$ of the current joint catalogs, which we call \textit{histories}. For each history and each tile of the color, we run a separate SMC sampler with $M$ particles, treating the light from the stars in the history as known. Each history is thus extended in $M$ ways, which gives $KM$ joint catalogs that include the new color. After the fourth color, these are $KM$ joint catalogs of the whole image. \autoref{algorithm:sar} summarizes the procedure.
+
+Two details are important. First, the particles for one history are never compared with those for another. The light in a later tile may fit one history better than another, but reweighting the histories accordingly would be incorrect. In \autoref{eq:chainrule}, the factor for an earlier color already conditions on the image, so using later pixels to reweight it would count them twice. Second, from the third color on, the joint catalogs consist of $K$ groups that each share a history. We draw one new history from each group, which ensures that no earlier draw is lost.
+
+The numbers $K$ and $M$ control different errors. Except for tiles of the last color, the final catalogs contain only about $K$ distinct versions of each tile, so a small $K$ limits how well they represent the posterior. A small $M$ degrades each SMC sampler. The cost grows with the product $KM$, and all $K$ histories and all tiles of a color can be processed in parallel.
+
+\begin{draftnotes}
+    \item \textbf{Settings.} $K = 25$ and $M = 200$, so 5{,}000 joint catalogs, for both clusters. Code: \texttt{run\_checkerboard} in \texttt{smcdet/checkerboard.py}.
+    \item \textbf{Ancestral sampling.} If \autoref{eq:tileapprox} were exact and each SMC sampler returned exact draws, every joint catalog would be an exact draw from the posterior. The catalogs are equally weighted but not independent, as those from one history share their earlier tiles.
+    \item \textbf{On not reweighting.} The argument relies on each earlier factor being a good approximation to the conditional given the full image, which is what the two paddings are for. Reweighting the histories by later tiles was considered and rejected for this reason.
+    \item \textbf{Distinct draws per tile in the target runs.} Colors 1 to 3: 24 to 25 of 5{,}000 catalogs. Color 4: about 3{,}100 for both clusters. With so few distinct draws, the tails of a single tile's credible interval are coarse. Summaries over many tiles are less affected.
+    \item \textbf{Why one history per group.} Drawing the $K$ histories at random repeats some groups and loses others. With $K = 25$, only about 12 distinct versions of each first-color tile survived, and 90\% intervals for flux covered 0.78 of true values in first-color tiles. With 50 histories, one per group, coverage there was 0.88 (32 synthetic images; the second run also used 20 sweeps and $M = 50$ rather than 100, so the comparison is not clean).
+    \item \textbf{Why $M = 200$.} Small $M$ inflates the count. With neighboring tiles fixed at the truth, so that only $M$ varies, the count ratio at magnitude 19--23 on 8 synthetic M71 images was 1.036 (standard error 0.017) with $M = 2{,}500$ and 1.079 (0.019) with $M = 50$. In the full sampler, moving from $K = M = 50$ to $K = 10$, $M = 250$ lowered the ratio by 0.035 (0.005) for M71 and 0.011 (0.001) for M2 at equal cost. Adding 30 or 100 sweeps at the final temperature did not remove the excess, so it arises earlier in the tempering.
+    \item \textbf{Why $K = 25$.} A compromise between distinct draws and $M$, at twice the number of catalogs of the earlier 50 by 50 runs. The studies above used the binomial prior; $K = 25$, $M = 200$ itself was not compared with other splits under the Poisson prior.
+    \item \textbf{Remaining excess.} Even with the truth as neighbors and 2{,}500 particles, the ratio on those 8 images was 1.028 (0.016), so part of the excess may be chance in those images. On the final 32 synthetic images it is 1.034 for M71 and 1.014 for M2.
+    \item \textbf{Alternatives tried.} Divide-and-conquer SMC with tempered merges, and SMC on the whole image, served as references on very small images. Count-stratified SMC was the method of the previous draft.
+    \item \textbf{Parallelism.} Four sequential stages regardless of the size of the image. With enough GPUs, the wall time would not grow with the number of tiles. We used one GPU per image (\autoref{tab:runtime}).
+\end{draftnotes}
 
 \begin{algorithm}[tp]
 \small
@@ -680,7 +753,7 @@ M2 & Target region & $112{\times}112$ & 2{,}858 & 6 h 10 min \\
     \item The synthetic data: number and size of images, how they are drawn.
     \item An example image with its true and inferred sources (\autoref{fig:synth_map}).
     \item Source counts per $8{\times}8$ region (\autoref{fig:synth_counts}).
-    \item Calibration of credible intervals for counts and total flux (\autoref{fig:synth_coverage}); every tile retains at least $K = 25$ distinct draws.
+    \item Calibration of credible intervals for counts and total flux (\autoref{fig:synth_coverage}); most tiles retain only about $K = 25$ distinct draws (\autoref{smc:sar:conditioning}).
     \item Quality of individual detections by magnitude (\autoref{fig:synth_matching}).
     \item Total and matched sources by magnitude (\autoref{fig:synth_magbins}).
     \item Additional results: tile size, padding, and number of sweeps (\autoref{smc:samplersettings}).
