@@ -214,6 +214,8 @@
 % \begin{stubnote} \item ... \end{stubnote}: an outline of text still to be written.
 % \placeholderfig{width}{height}{label}: a framed box standing in for a figure.
 \newenvironment{stubnote}{\begin{quote}\spacingset{1}\small\color{gray}\textbf{[Stub: to be written]}\begin{itemize}\setlength{\itemsep}{0pt}}{\end{itemize}\end{quote}}
+% \begin{draftnotes} \item ... \end{draftnotes}: facts, numbers and sources to draw on when rewriting; not for publication.
+\newenvironment{draftnotes}{\begin{quote}\spacingset{1}\small\color{gray}\textbf{[Notes for rewriting]}\begin{itemize}\setlength{\itemsep}{2pt}}{\end{itemize}\end{quote}}
 \newcommand{\placeholderfig}[3]{\fbox{\parbox[c][#2][c]{\dimexpr #1-2\fboxsep-2\fboxrule\relax}{\centering\small\textbf{Placeholder figure}\\[4pt] \texttt{\detokenize{#3}}}}}
 
 %%%%
@@ -295,22 +297,69 @@ Birth-death MCMC (BDMCMC) \citep{stephens2000bayesian, shi2002birth} and reversi
 
 \section{Statistical Model} \label{smc:model}
 
-\begin{stubnote}
-    \item Images and catalogs: an $H{\times}W$-pixel image $x$; a catalog as a fixed number of source slots, each with a location and a flux; a slot is ``off'' when its flux is exactly zero (spike-and-slab), so the number of sources is random while the dimension is fixed.
-    \item Prior: the number of sources is Poisson, with mean set by the source density and truncated at the number of slots; given the number, every set of that many slots is equally likely to be on; locations uniform within a slot's cell; fluxes from a truncated two-segment power law.
-    \item Likelihood: Gaussian pixel intensities; expected intensity = constant background + fixed light + sum of flux times point spread function (PSF); tabulated empirical PSF (for M71, its core changes with the star's row in the SDSS frame); variance from the instrument (gain, dark variance) plus a term proportional to the squared star light.
-    \item Fixed light and masks: light of saturated stars and light beyond each star's PSF patch enter as a known image; pixels flagged by the SDSS pipeline are excluded from the likelihood, together with the pixels within 20 (M71) or 10 (M2) pixels of a saturated pixel.
-    \item Sources just outside the image: latent padding.
-    \item Notation shared with \autoref{smc:sar}: $x$ for the image and $z$ for the latent variables (the locations and fluxes of all slots).
-    \item The paragraph below is from the previous draft and describes a model that is no longer used (latent variables indexed by the source count $s$, a variance linear in the expected intensity, the six-parameter SDSS PSF); it is to be replaced by the text outlined above.
-\end{stubnote}
+We observe an $H{\times}W$-pixel image $x$ of a crowded starfield and aim to infer the catalog of stars that produced it. Below, we define a prior over catalogs (\autoref{smc:model:prior}) and a likelihood for the image given a catalog (\autoref{smc:model:likelihood}). The parameters of both are fitted in advance and held fixed during inference (\autoref{smc:data:fitting}).
 
-% STALE, from the previous draft (count-stratified model): to be replaced, see the stub above.
-Given the source count $s$ and the set $z_{(s)}$ of locations and fluxes, the observed pixel intensities are typically modeled as Poisson, as they measure the number of photons that enter the telescope and hit each pixel. However, since the variance of these photon counts may be larger than the mean due to the read noise, or intrinsic error, of the telescope, we use the Gaussian approximation to the Poisson — i.e., for pixel $(h,w)$,
-\begin{equation*}
-    x_{hw} \padvert z_{(s)}, s \sim \text{Gaussian}\bigl(\lambda_{hw}(z_{(s)}), \enspace \sigma_0^2 + \eta \thinspace \lambda_{hw}(z_{(s)})\bigr),
-\end{equation*}
-where $\sigma_0^2$ and $\eta$ account for read noise and $\lambda_{hw}(z_{(s)}) = B + \sum_{j=1}^s f_{(s)}^j \phi(\ell_{(s)}^j)$. Here, $B$ is the background intensity of the image, which we model as constant, and $\phi(\cdot)$ is the point spread function (PSF), a deterministic function that describes how the light from a stellar point source spreads across pixels. We use the SDSS PSF, which is a six-parameter mixture distribution comprising two Gaussians and a power-law \citep{xin2018study}. The pixel intensities are in analog-digital units.
+
+\subsection{A Prior over Catalogs} \label{smc:model:prior}
+
+The number of stars in an image is unknown, so the dimension of a catalog is random. We avoid a transdimensional latent space by representing every catalog with the same number of source slots, $d$. Slot $i$ has a location $\ell_i$ and a flux $f_i$. If $f_i > 0$, the slot is ``on'' and describes a star; if $f_i = 0$, it is ``off'' and contributes no light. The catalog is $z = \{(\ell_i, f_i)\}_{i=1}^d$, and the number of stars in it is the number of slots that are on.
+
+Stars just outside the image can contribute light to pixels inside it. Thus, we define the prior on a region $\mathcal{D}$ that extends a few pixels beyond the image on every side. We partition $\mathcal{D}$ into rectangular cells $A_1, \ldots, A_Q$ and assign $S_q$ slots to cell $A_q$. Let $s_q$ denote the number of these slots that are on. The cells are independent, and the prior density of the slots in cell $q$ is
+\begin{equation} \label{eq:prior}
+    p(z_{(q)}) = \underbrace{\frac{\text{Poisson}(s_q; \thinspace \mu |A_q|)}{Z_q}}_{\text{number of stars}} \thinspace \underbrace{\binom{S_q}{s_q}^{-1}}_{\text{which slots are on}} \thinspace \underbrace{|A_q|^{-S_q}}_{\text{locations}} \thinspace \underbrace{\prod_{i \in q: \thinspace f_i > 0} p(f_i)}_{\text{fluxes}},
+\end{equation}
+where $\mu$ is the density of stars per square pixel and $Z_q = P(\text{Poisson}(\mu|A_q|) \leq S_q)$ accounts for the finite number of slots. Given the number of stars in a cell, every subset of slots of that size is equally likely to be on. Locations are uniform within the cell.
+
+With enough slots, the truncation is negligible and the stars follow a marked Poisson process with intensity $\mu$ on $\mathcal{D}$. In that case, the prior does not depend on how $\mathcal{D}$ is partitioned. We choose cells that are nested within the tiles of \autoref{smc:sar:tiles}, so the prior factorizes over tiles.
+
+The flux of each star follows a two-segment power law,
+\begin{equation} \label{eq:fluxprior}
+    p(f) \propto
+    \begin{cases}
+        f^{-\alpha_1 - 1}, & f_{\min} \leq f < f_{\text{break}}, \\
+        f_{\text{break}}^{\alpha_2 - \alpha_1} \thinspace f^{-\alpha_2 - 1}, & f_{\text{break}} \leq f \leq f_{\max},
+    \end{cases}
+\end{equation}
+which is continuous at $f_{\text{break}}$. The second segment allows the number of bright stars to decline more steeply than the number of faint ones. The lower limit $f_{\min}$ corresponds to an $r$-band magnitude of 24. Stars fainter than this limit are not cataloged.
+
+
+\subsection{An Image Model} \label{smc:model:likelihood}
+
+Given a catalog $z$, the expected intensity of pixel $(h,w)$ is
+\begin{equation} \label{eq:rate}
+    \lambda_{hw}(z) = B + L_{hw} + a \sum_{i=1}^d f_i \thinspace \phi_{hw}(\ell_i),
+\end{equation}
+where $B$ is a constant background, $a$ converts flux to the units of the image, and $\phi_{hw}(\ell)$ is the point spread function (PSF), the fraction of the light from a star at $\ell$ that lands in pixel $(h,w)$. The PSF is an empirical table fitted to each image. It is truncated to a square patch of pixels around the star, so each star affects a limited number of pixels. The term $L_{hw}$ is known light from sources outside the catalog, namely saturated stars and the faint wings of stars beyond their PSF patches.
+
+The pixels are conditionally independent given the catalog, with
+\begin{equation} \label{eq:likelihood}
+    x_{hw} \padvert z \sim \text{Gaussian}\left(\lambda_{hw}(z), \enspace \frac{\lambda_{hw}(z)}{g} + \sigma_0^2 + \eta^2 \bigl(\lambda_{hw}(z) - B\bigr)^2\right).
+\end{equation}
+The first two variance terms describe the instrument: $g$ is the gain, so the first is photon noise, and $\sigma_0^2$ is the variance of the read noise and dark current. The third term grows with the square of the light above the background. It accounts for errors in the fitted PSF, which are proportional to a star's brightness and would otherwise dominate the residuals near bright stars.
+
+Some pixels carry little or no usable information about the catalog because they are saturated, interpolated, or struck by cosmic rays. We exclude these pixels and their neighbors. The likelihood $p(x \padvert z)$ is the product of \autoref{eq:likelihood} over the remaining pixels.
+
+The posterior $p(z \padvert x) \propto p(z) \thinspace p(x \padvert z)$ is a distribution over complete catalogs. Samples from it provide the uncertainty of any function of the catalog, such as the number of stars in a region or their total flux.
+
+\begin{draftnotes}
+    \item \textbf{Slots and off slots.} A slot's flux prior is a spike at zero plus a continuous slab. The location of an off slot stays in $z$, uniform in its cell; it has no effect on the likelihood. The density in \autoref{eq:prior} is with respect to Lebesgue measure on locations and Lebesgue measure plus a point mass at zero on each flux. Code: \texttt{CellPrior} in \texttt{smcdet/prior.py}; layout in \texttt{smcdet/cells.py}.
+    \item \textbf{Number of slots.} 40 per $16{\times}16$ tile for M71 (8.4 stars expected) and 128 for M2 (58 expected), with slots proportional to area in smaller cells. The prior probability that a cell needs more slots than it has is below $10^{-14}$ for a full tile and about $10^{-5}$ for an $8{\times}8$ cell in both clusters. Posterior usage is reported in \autoref{smc:resultssettings}.
+    \item \textbf{The region $\mathcal{D}$} extends 8 pixels beyond the image, the same width as the latent padding between tiles.
+    \item \textbf{Why Poisson.} The first runs used independent slots, so the count in a cell was binomial, with variance below its mean. Hubble counts do not show this. For $16{\times}16$ cells outside the targets, the variance-to-mean ratio about a smooth density is 1.00 (standard error 0.09) for M2, where the binomial prior implies 0.49, and 0.91 (0.11) for M71, where it implies 0.78. The M71 comparison alone does not separate the two. The binomial prior was too confident about the count in each tile. Source: \texttt{table\_count\_dispersion.txt} in each cluster's \texttt{results/analysis}.
+    \item \textbf{Constant density.} $\mu$ is constant over each target region, although M2's density falls steeply with distance from its center. M71: 0.0327 fitted, 0.0332 in the target's catalog. M2: 0.2279 fitted, 0.2474 in the target's catalog, so M2's prior is about 8\% too low. We chose not to model a density gradient, to keep the M2 model close to those of earlier methods.
+    \item \textbf{Why two flux segments.} A single power law fitted to M71's Hubble stars put 3 to 5 times too many stars above 100 nanomaggies (mean flux 116 nanomaggies, against 42 in the catalog). Fitted breaks: $r = 18.1$ for M71 and $r = 20.6$ for M2. M71's $\alpha_1 = 0.01$ sits at the lower bound allowed in the fit, which means a flat distribution in log flux below the break. About 86\% (M71) and 81\% (M2) of the prior mass is below the break.
+    \item \textbf{Flux limits and units.} Fluxes are in nanomaggies, with magnitude $22.5 - 2.5 \log_{10} f$; limits 0.2512 ($r = 24$) and 3{,}981 ($r = 13.5$, brighter than every unsaturated star). An isolated $r = 24$ star has a signal-to-noise ratio of about 2.0 in M71 and 1.8 in M2 under the fitted model; at $r = 23$ these are 5.0 and 4.5. The limit is therefore near what the image can support even without crowding.
+    \item \textbf{Light of stars below the limit.} It is not modeled star by star. In M2 it raises the background, through a term proportional to density (\autoref{smc:data:fitting}); in M71 the term is zero.
+    \item \textbf{Fluxes are inferred directly in SDSS $r$.} No Hubble magnitude enters \autoref{eq:rate} for a cataloged star. The Hubble-to-SDSS conversion enters only through the fitted parameters, the saturated stars' light in $L$, and the scoring.
+    \item \textbf{PSF.} A cubic B-spline surface with knots on the pixel grid, evaluated at each pixel center for the star's exact sub-pixel location. ``Flux'' means light within the $33{\times}33$ pixels around the star, over which the PSF sums to one. Patch used by the sampler: $33{\times}33$ for M71, $17{\times}17$ for M2 (98.3\% of the flux; the rest is in $L$). Full width at half maximum: M71 about 2.8 pixels along rows and 3.1 to 3.2 along columns; M2 about 2.1 in both directions; a pixel is 0.396 arcseconds. Code: \texttt{TabulatedPixelModel} in \texttt{smcdet/tempered.py}.
+    \item \textbf{M71's PSF depends on the star's row.} $\phi = \phi_0 + \sum_{k=1}^3 \beta_k(\text{row}) \thinspace \phi_k$, where the $\phi_k$ are small changes of the width along rows, the width along columns, and the tilt, and each $\beta_k$ is quadratic in the frame row and constant outside rows 820 to 1340. Each particle's star is drawn with the PSF of its own sampled row. Over the target's rows the PSF's peak falls from 0.082 to 0.079, about 4\%. M2 keeps a single PSF, as we have no evidence of row dependence there. \autoref{eq:rate} covers both cases because $\phi_{hw}(\ell)$ may depend on $\ell$ itself.
+    \item \textbf{Known light $L$} has three parts: variation of the SDSS pipeline's sky about its median; saturated stars at their Hubble positions and converted fluxes; and light beyond each star's patch, computed by convolving the image's own star light with the outer PSF and iterating three times. The last part uses the data twice, as it is computed from the same image that enters the likelihood. Mean of $L$ over the unmasked target pixels: 8.6 counts (M71), 13.9 (M2). Code: \texttt{new\_prep} in \texttt{regions\_data.py}.
+    \item \textbf{Noise.} $\lambda - B$ in the third term includes $L$. In code, $\lambda$ is bounded below by 1 in the first term and $\lambda - B$ by 0 in the third. At the sky level the standard deviation is 4.6 counts (M71) and 6.1 (M2), almost all photon noise. $\eta$ is fitted: 0.0207 for M71 (0.0241 before the row-dependent PSF) and 0.0329 for M2. On M71's held-out pixels, with the empirical PSF, the mean log-likelihood per pixel is $-3.921$ with instrument noise alone, $-3.645$ with the proportional term, $-3.644$ with a constant added as well, and $-3.628$ with Student-$t$ errors (about 11 degrees of freedom). The proportional term gives nearly all of the gain. We kept Gaussian errors although Student-$t$ errors scored slightly better; the reason should be stated (source: \texttt{stepB.json}). The Gaussian approximates the Poisson well at these counts (background about 96 and 168).
+    \item \textbf{Masks.} Pixels within 20 steps (M71) or 10 (M2) of a saturated pixel, and within 2 steps of an interpolated or cosmic-ray pixel, counting steps along rows or columns, so the masks are diamonds. Masked fraction of the target: 12.0\% (M71), 2.3\% (M2).
+    \item \textbf{Parameters are fixed.} Uncertainty in $\mu$, the flux law, the PSF, $B$, $a$ and $\eta$ is not propagated to the posterior. This matters for M71: SDSS fluxes in the target are about 1.6\% brighter than the converted Hubble fluxes (standard error 0.3\%), and multiplying the Hubble fluxes by 1.016 raises flux coverage from 0.745 to 0.808. Candidate for the discussion.
+    \item \textbf{Links to the literature to consider.} The Poisson count prior matches the count-stratified draft. Earlier SMC cataloging work (White and Regier, 2023 NeurIPS workshop) and a fixed-dimension, spike-and-slab cataloging paper (Collin, 2025, arXiv:2507.23472) are not yet in \texttt{references.bib}; check both before citing. The previous draft used the six-parameter SDSS PSF \citep{xin2018study}; the empirical PSF replaced it.
+    \item \textbf{Symbols to keep distinct from \autoref{smc:sar}}, which uses $j$ for tiles, $c$ for colors, $n$ and $N$ for particles, and $K$ and $M$ for histories and particles per history. Here $i$ indexes slots and $q$ cells. Fitted values are in \autoref{tab:params}.
+\end{draftnotes}
 
 
 
@@ -504,7 +553,7 @@ We analyze an $r$-band image of the Messier 71 (M71) globular cluster, a relativ
     \item The paragraph above is from the previous draft and covers M71 only; a matching description of M2 (NGC 7089; SDSS run, camera column and field; the Hubble catalog of \cite{sarajedini2007acs}) is to be added; the footnote's magnitude limit is the same for both clusters.
     \item The two fields side by side (\autoref{tab:fields}): source density at the faint limit, width of the PSF, faint limit, target region and its size, fraction of masked pixels.
     \item Images of the two fields with the Hubble footprint and the target region marked (\autoref{fig:m71}, \autoref{fig:m2}).
-    \item The target regions are held out of the model fitting: every parameter is fitted to stars and pixels outside the target and a 20-pixel margin around it, apart from the sky level, which is the SDSS pipeline's value in the target. The targets were, however, run more than once as the settings were revised (\autoref{smc:resultssettings}). M2's target contains the $100{\times}100$-pixel region studied by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}.
+    \item The target regions are held out of the model fitting: every fitted parameter uses only stars and pixels outside the target and a 20-pixel margin around it. Three inputs do come from inside the target: the sky level (the SDSS pipeline's value there); the light beyond each star's PSF patch, which is computed from the target's own image; and the light of the target's saturated stars, whose positions and fluxes are taken from the Hubble catalog. The saturated stars are masked and are not scored, but their light in the unmasked pixels is treated as known, so the target is not analyzed entirely without Hubble information. The targets were, however, run more than once as the settings were revised (\autoref{smc:resultssettings}). M2's target contains the $100{\times}100$-pixel region studied by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}.
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -542,7 +591,7 @@ Fraction of the target region masked & -- & -- \\
 
 \begin{stubnote}
     \item Ground truth: conversion of Hubble magnitudes to SDSS $r$, fitted for each cluster (\autoref{fig:appdx:conversion}); two versions of the conversion; stars the SDSS pipeline flags as saturated.
-    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}). For M71 the core of the PSF changes with the star's row in the SDSS frame (\citealt{an2008galactic} report variations of about 2\% along the scan direction in these data): three small changes of its shape (widths along rows and columns, and a tilt), each quadratic in the row, fitted after the single PSF. On pixels outside the target held out from the fit, it predicts better than the single PSF in both halves of the analysis pixels (gain in log-likelihood per 1{,}000 pixels: 17.9, standard error 2.0, and 10.0, standard error 5.0). The row dependence was first seen in diagnostics of the target's posterior and then fitted outside the target.
+    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}). For M71 the core of the PSF changes with the star's row in the SDSS frame (\citealt{an2008galactic} report variations of about 2\% along the scan direction in SDSS imaging generally, not for this run specifically): three small changes of its shape (widths along rows and columns, and a tilt), each quadratic in the row, fitted after the single PSF. On pixels outside the target held out from the fit, it predicts better than the single PSF in both halves of the analysis pixels (gain in log-likelihood per 1{,}000 pixels: 17.9, standard error 2.0, and 10.0, standard error 5.0). The row dependence was first seen in diagnostics of the target's posterior and then fitted outside the target.
     \item Prior: flux distribution fitted to the converted Hubble catalog (\autoref{fig:appdx:fluxprior}); source density fitted for each target region, from the stars around it (within 60 pixels, and outside the 20-pixel margin) and, for M2, at the target's distances from the cluster center.
     \item Background: the sky level of the SDSS pipeline plus a fitted offset; for M2, also a term proportional to the source density, for the light of stars fainter than the limit. For M71 the fitted term is negative, which the light of stars cannot be, and predicts the background of held-out squares no better than no term, so it is left out.
     \item Masked pixels and fixed light: saturated stars and their surroundings are masked (pixels within 20 pixels of a saturated pixel for M71, 10 for M2; for M71, 10 left the model over-predicting the light just outside the masks, and 20 is twice that, not tuned); the light of saturated stars and the light beyond each star's PSF patch enter as a known image. The latter is computed from the image itself, from every pixel with valid counts, masked or not; the light of stars on pixels without valid counts, near the saturated stars, is estimated from the pixels around them. This recovers most but not all of that light in M2, where the saturated stars sit among many fainter ones: on simulated images outside the target the estimate is too low by 0.4 to 1.4 counts per pixel, against 1.4 to 5.0 when masked pixels counted as zero. For M71 the error is below 0.1.
@@ -559,13 +608,25 @@ Fraction of the target region masked & -- & -- \\
 
 \begin{table}[tp]
 \centering
-\caption[Fitted parameters]{\textbf{Placeholder.} Fitted parameters of the prior and of the pixel model for each cluster.}
+\caption[Fitted parameters]{Parameters of the prior and of the image model for each cluster, as used for the target regions. Counts are the units of the SDSS image before calibration.}
 \label{tab:params}
-\begin{tabular}{llll}
+\small
+\begin{tabular}{llcc}
 \toprule
 Parameter & Description & M71 & M2 \\
 \midrule
--- & -- & -- & -- \\
+$\mu$ & Stars per square pixel & 0.0327 & 0.2279 \\
+$\alpha_1$ & Flux exponent below the break & 0.010 & 0.150 \\
+$\alpha_2$ & Flux exponent above the break & 1.099 & 1.075 \\
+$f_{\text{break}}$ & Break, nanomaggies ($r$ magnitude) & 58.7 (18.1) & 5.68 (20.6) \\
+$f_{\min}$ & Lower flux limit, nanomaggies ($r$ magnitude) & 0.251 (24.0) & 0.251 (24.0) \\
+$f_{\max}$ & Upper flux limit, nanomaggies ($r$ magnitude) & 3{,}981 (13.5) & 3{,}981 (13.5) \\
+\midrule
+$B$ & Background, counts & 95.8 & 168.3 \\
+$a$ & Counts per nanomaggy & 204.6 & 186.2 \\
+$g$ & Gain, electrons per count & 4.72 & 4.60 \\
+$\sigma_0^2$ & Dark variance, counts$^2$ & 1.32 & 1.00 \\
+$\eta$ & Proportional error of star light & 0.0207 & 0.0329 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -803,7 +864,7 @@ Precision minus recall & -- & -- & -- & -- \\
     \item The target region and its masked pixels.
     \item The same figures as for M71: locations and fluxes of the inferred stars (\autoref{fig:m2_map}); source counts per region (\autoref{fig:m2_counts}); calibration of credible intervals (\autoref{fig:m2_coverage}); quality of individual detections (\autoref{fig:m2_matching}); total and matched sources by magnitude (\autoref{fig:m2_magbins}).
     \item Summary of the main criteria (\autoref{tab:m2_criteria}).
-    \item Misspecification: the number of stars fainter than magnitude 21 is underestimated (by 9\% at magnitude 22--23). In the target region the fitted background is about 2 counts per pixel too high for the Hubble catalog (\autoref{smc:additionalresultsform2}), and the prior's source density about 7\% too low; both would lower the inferred counts. Posterior predictive check (\autoref{fig:m2_ppc}).
+    \item Misspecification: the number of stars fainter than magnitude 21 is underestimated (by 5\% at magnitude 21--22, 6\% at 22--23, and 14\% at 23--24). In the target region the fitted background is about 1 count per pixel too high for the Hubble catalog (\autoref{smc:additionalresultsform2}), and the prior's source density about 8\% too low (0.228 against 0.247 sources per pixel); both would lower the inferred counts. Posterior predictive check (\autoref{fig:m2_ppc}).
 \end{stubnote}
 
 \begin{figure}[tp]
@@ -956,7 +1017,7 @@ The authors have the following conflicts of interest to declare.
 \section{Additional Results for the M2 Globular Cluster} \label{smc:additionalresultsform2}
 
 \begin{stubnote}
-    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, measured outside the target region, grows toward the cluster center (stated in the text, without a figure). The density term of the background accounts for it; in the target region the term is too large, leaving the background about 2 counts per pixel too high.
+    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, measured outside the target region, grows toward the cluster center (stated in the text, without a figure). The density term of the background accounts for it; in the target region the term is too large, leaving the background about 1 count per pixel too high (mean residual $-1.1$ and median $-1.2$ counts given the Hubble catalog; $-2.1$ and $-2.2$ under the second version of the conversion).
     \item Prior predictive check (\autoref{fig:appdx:m2_priorpred}).
 \end{stubnote}
 
