@@ -356,7 +356,7 @@ The posterior $p(z \padvert x) \propto p(z) \thinspace p(x \padvert z)$ is a dis
     \item \textbf{Known light $L$} has three parts: variation of the SDSS pipeline's sky about its median; saturated stars at their Hubble positions and converted fluxes; and light beyond each star's patch, computed by convolving the image's own star light with the outer PSF and iterating three times. Mean of $L$ over the unmasked target pixels: 8.6 counts (M71), 13.9 (M2). Code: \texttt{new\_prep} in \texttt{regions\_data.py}.
     \item \textbf{Noise.} $\lambda - B$ in the third term includes $L$. In code, $\lambda$ is bounded below by 1 in the first term and $\lambda - B$ by 0 in the third. At the sky level the standard deviation is 4.6 counts (M71) and 6.1 (M2), almost all photon noise. $\eta$ is fitted: 0.0207 for M71 (0.0241 before the row-dependent PSF) and 0.0329 for M2. On M71's held-out pixels, with the empirical PSF, the mean log-likelihood per pixel is $-3.921$ with instrument noise alone, $-3.645$ with the proportional term, and $-3.644$ with a constant added as well, so the constant is left out (source: \texttt{stepB.json}). The Gaussian approximates the Poisson well at these counts (background about 96 and 168).
     \item \textbf{Masks.} Pixels within 20 steps (M71) or 10 (M2) of a saturated pixel, and within 2 steps of an interpolated or cosmic-ray pixel, counting steps along rows or columns, so the masks are diamonds. Masked fraction of the target: 12.0\% (M71), 2.3\% (M2).
-    \item \textbf{Parameters are fixed.} Uncertainty in $\mu$, the flux law, the PSF, $B$, $a$ and $\eta$ is not propagated to the posterior. This matters for M71: SDSS fluxes in the target are about 1.6\% brighter than the converted Hubble fluxes (standard error 0.3\%), and multiplying the Hubble fluxes by 1.016 raises flux coverage from 0.745 to 0.808. Candidate for the discussion.
+    \item \textbf{Parameters are fixed.} Uncertainty in $\mu$, the flux law, the PSF, $B$, $a$ and $\eta$ is not propagated to the posterior. Candidate for the discussion.
     \item \textbf{Links to the literature to consider.} The Poisson count prior matches the count-stratified draft. \cite{collin2025kilo} introduced the fixed-dimension catalog with a spike at zero flux, so we should not present it as new. That method requires a binomial prior on the number of sources, which the paper calls its main caveat, and samples the whole image with a gradient-based sampler; it is demonstrated on simulated X-ray images. Our differences are the Poisson prior, the tile-by-tile SMC sampler, and the real optical images. Earlier SMC cataloging work (White and Regier, 2023 NeurIPS workshop) is not yet in \texttt{references.bib}; check it before citing. The previous draft used the six-parameter SDSS PSF \citep{xin2018study}; the empirical PSF replaced it.
     \item \textbf{Symbols to keep distinct from \autoref{smc:sar}}, which uses $j$ for tiles, $c$ for colors, $n$ and $N$ for particles, and $K$ and $M$ for histories and particles per history. Here $i$ indexes slots and $q$ cells. Fitted values are in \autoref{tab:params}.
 \end{draftnotes}
@@ -613,71 +613,96 @@ The numbers $K$ and $M$ control different errors. Except for tiles of the last c
 
 \section{Data and Model Fitting} \label{smc:data}
 
-\begin{stubnote}
-    \item Overview: two globular clusters imaged by both SDSS and Hubble, chosen for their different densities: M71 (sparser) and M2 (about seven times denser at the same depth, in the regions we analyze). One fitting procedure is applied to both; this section describes it once and then states what differs between the clusters.
-\end{stubnote}
+We apply our method to two globular clusters that have been imaged by both the Sloan Digital Sky Survey (SDSS) and the Hubble Space Telescope: Messier 71 (M71) and Messier 2 (M2). In this section, we describe the images and the regions we analyze (\autoref{smc:data:fields}), explain how we use the Hubble catalogs as a reference (\autoref{smc:data:hubble}), and fit the parameters of the model in \autoref{smc:model} (\autoref{smc:data:fitting}).
 
-\subsection{The Two Fields} \label{smc:data:fields}
 
-% Adapted from the previous draft's description of the data.
-We analyze an $r$-band image of the Messier 71 (M71) globular cluster, a relatively sparse cluster of stars that has been imaged by both the Sloan Digital Sky Survey (SDSS) and the Hubble Space Telescope \citep{sarajedini2007acs, an2008galactic}. We compare our inferences to the Hubble catalog, which we treat as the ground truth since Hubble has a higher resolution than the SDSS telescope.\footnote{We filter the Hubble catalog to stars with an $r$-band magnitude (converted from the Hubble magnitudes) smaller than 24 because those with magnitudes larger than 24 are essentially undetectable by any existing cataloging algorithm. Smaller magnitudes correspond to brighter stars. In SDSS, magnitude equals $22.5 - 2.5 \log_{10}(\text{flux})$, with the flux in nanomaggies.} \autoref{fig:m71} displays the $1489{\times}2048$-pixel field imaged by SDSS (run 6895, camera column 3, field 52), the region imaged by Hubble, and the $320{\times}160$-pixel target region that we analyze.
+\subsection{Two Globular Clusters} \label{smc:data:fields}
 
-\begin{stubnote}
-    \item The paragraph above is from the previous draft and covers M71 only; a matching description of M2 (NGC 7089; SDSS run, camera column and field; the Hubble catalog of \cite{sarajedini2007acs}) is to be added; the footnote's magnitude limit is the same for both clusters.
-    \item The two fields side by side (\autoref{tab:fields}): source density at the faint limit, width of the PSF, faint limit, target region and its size, fraction of masked pixels.
-    \item Images of the two fields with the Hubble footprint and the target region marked (\autoref{fig:m71}, \autoref{fig:m2}).
-    \item The target regions are held out of the model fitting: every fitted parameter uses only stars and pixels outside the target and a 20-pixel margin around it. Three inputs do come from inside the target: the sky level (the SDSS pipeline's value there); the light beyond each star's PSF patch, which is computed from the target's own image; and the light of the target's saturated stars, whose positions and fluxes are taken from the Hubble catalog. The saturated stars are masked and are not scored, but their light in the unmasked pixels is treated as known, so the target is not analyzed entirely without Hubble information. The targets were, however, run more than once as the settings were revised (\autoref{smc:resultssettings}). M2's target contains the $100{\times}100$-pixel region studied by \cite{portillo2017improved}, \cite{feder2020multiband}, \cite{liu2023variational}, and \cite{regier2025inprep}.
-\end{stubnote}
+We analyze one $r$-band SDSS image of each cluster (\autoref{fig:m71} and \autoref{fig:m2}). Each image is a single exposure of 54 seconds and contains $1489{\times}2048$ pixels. The Hubble Space Telescope has much higher resolution than the SDSS telescope and detects much fainter stars, so its catalogs \citep{sarajedini2007acs} provide a reference against which we can evaluate our inferences.
+
+Within each image, we select a target region covered by the Hubble catalog. M71's target is a $320{\times}160$-pixel region with 0.033 cataloged stars per pixel, or about 2 stars in every $8{\times}8$-pixel region. M2's target is a $112{\times}112$-pixel region with about seven times this density. It contains the $100{\times}100$-pixel region that several earlier studies have used to evaluate probabilistic cataloging methods \citep{portillo2017improved, feder2020multiband, liu2023variational, regier2025inprep}. \autoref{tab:fields} compares the two regions.
+
+The clusters pose different challenges. In M2, the main difficulty is crowding. Its light is blended to the extent that few of the fainter stars are visible individually. M71 is sparser, but it lies close to the plane of the Milky Way, where many unrelated stars appear in the same field. \cite{an2008galactic} report that this field is the most crowded of those surrounding the clusters in their SDSS study, and that their calibration of M71 was very uncertain as a result.
+
+\begin{table}[tp]
+\centering
+\caption[The two target regions]{The two target regions. Stars are those in the Hubble catalog with $r < 24$, after conversion to SDSS magnitudes (\autoref{smc:data:hubble}).}
+\label{tab:fields}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & M71 & M2 \\
+\midrule
+SDSS run, camera column, field & 6895, 3, 52 & 2583, 2, 136 \\
+Date of observation & 2007 August 17 & 2001 September 20 \\
+Target region (pixels) & $320{\times}160$ & $112{\times}112$ \\
+Stars in the target region & 1{,}698 & 3{,}103 \\
+Stars per pixel & 0.033 & 0.247 \\
+Full width at half maximum of the PSF (pixels) & 3.0 & 2.1 \\
+Fraction of pixels masked & 12.0\% & 2.3\% \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \begin{figure}[tp]
 \centering
-\includegraphics[width=0.8\textwidth]{figures/m71_field.png}
-\caption[The Messier 71 globular cluster]{\textbf{Draft (to be redrawn with the masked pixels).} The $1489{\times}2048$-pixel region of the Messier 71 globular cluster imaged by the Sloan Digital Sky Survey. The $540{\times}370$-pixel subregion imaged by the Hubble Space Telescope is outlined in red, and the $320{\times}160$-pixel target region is outlined in blue.}
+\includegraphics[width=\textwidth]{figures/m71_field.png}
+\caption[The Messier 71 globular cluster]{The SDSS image of M71 (left) and a closer view of the target region (right). Red lines show the boundary of the Hubble catalog, which extends beyond the image, and blue rectangles show the $320{\times}160$-pixel target region. Masked pixels are shaded orange.}
 \label{fig:m71}
 \end{figure}
 
 \begin{figure}[tp]
 \centering
-\placeholderfig{0.8\textwidth}{2.8in}{fig:m2}
-\caption[The Messier 2 globular cluster]{\textbf{Placeholder.} The region of the Messier 2 globular cluster imaged by the Sloan Digital Sky Survey, with the subregion imaged by the Hubble Space Telescope, the $112{\times}112$-pixel target region, and the $100{\times}100$-pixel region of earlier work inside it.}
+\includegraphics[width=\textwidth]{figures/m2_field.png}
+\caption[The Messier 2 globular cluster]{The SDSS image of M2 (left) and a closer view of the target region (right). Colors are as in \autoref{fig:m71}. The blue square is the $112{\times}112$-pixel target region, and the dashed yellow square is the $100{\times}100$-pixel region analyzed in earlier work.}
 \label{fig:m2}
 \end{figure}
 
-\begin{table}[tp]
-\centering
-\caption[The two fields]{\textbf{Placeholder.} The two fields.}
-\label{tab:fields}
-\begin{tabular}{lll}
-\toprule
- & M71 & M2 \\
-\midrule
-Sources per pixel at the faint limit (target region) & -- & -- \\
-Full width at half maximum of the PSF (pixels) & -- & -- \\
-Faint limit ($r$ magnitude) & -- & -- \\
-Target region (pixels) & $320{\times}160$ & $112{\times}112$ \\
-Fraction of the target region masked & -- & -- \\
-\bottomrule
-\end{tabular}
-\end{table}
+\begin{draftnotes}
+    \item \textbf{Frame coordinates (rows, columns).} M71 target 900--1220, 1728--1888; M2 target 630--742, 298--410; earlier work's region 630--730, 310--410. Centers in degrees (right ascension, declination): M71 298.424, 18.772; M2 323.336, $-0.808$. A pixel is 0.396 arcseconds.
+    \item \textbf{Why these regions.} M71's target is the region of the previous draft, with a density typical of the Hubble coverage (which ranges from about 4 to 14 stars per $16{\times}16$ tile). M2's was chosen from the catalog and the SDSS masks, before any of its pixels were read, to contain the earlier work's region and to divide into $16{\times}16$ tiles. Its center is 276 pixels from the cluster's center.
+    \item \textbf{Cluster parameters} (Harris 2010 catalog, not yet in \texttt{references.bib}). M71: distance 4.0 kpc, Galactic latitude $-4.6$ degrees, reddening $E(B-V) = 0.25$. M2: 11.5 kpc, $-35.8$ degrees, 0.06. M71 is nearer, so more of its stars saturate.
+    \item \textbf{What \cite{an2008galactic} say about M71.} Section 5.4: its zero points were ``very uncertain, due to the suspicious Photo magnitudes in the cluster's flanking field''; its fiducial sequences could not be accurately defined ``due to the strong contamination from background stars''; ``Caution should be given when using our DAOPHOT photometry for M71''. Section 4.2.2: its flanking field, the neighboring field used to calibrate the cluster's, has the highest stellar density among those in the study, and the SDSS pipeline (Photo) detected only about 700 stars there, against about 15{,}000 found by DAOPHOT. They attribute M71's problems to calibration and to field stars, not to crowding in the cluster or to the PSF. M71 is the only cluster in their sample given such a caution.
+    \item \textbf{A recent study of variable stars in M71} (Cort\'es et al.\ 2026, MNRAS 549, stag915) also calls it sparse and cites field contamination and uneven extinction. Only one of its variables falls in our target, with a negligible effect.
+    \item \textbf{SDSS has no catalog for M2's field}, because the pipeline timed out there \citep{portillo2017improved}.
+    \item \textbf{Novelty.} We found no published posterior catalog of any globular cluster other than M2, so M71 may be the first. The search did not cover the full text in NASA ADS or the citation lists in Google Scholar; do both before making the claim.
+\end{draftnotes}
 
-\subsection{Model Fitting} \label{smc:data:fitting}
 
-\begin{stubnote}
-    \item Ground truth: conversion of Hubble magnitudes to SDSS $r$, fitted for each cluster (\autoref{fig:appdx:conversion}); two versions of the conversion; stars the SDSS pipeline flags as saturated.
-    \item Pixel model: empirical PSF with wings, noise model and background, fitted to each SDSS image given the Hubble catalog (\autoref{fig:pixelmodel}); the two fitted PSFs compared (\autoref{fig:appdx:psf}). For M71 the core of the PSF changes with the star's row in the SDSS frame (\citealt{an2008galactic} report variations of about 2\% along the scan direction in SDSS imaging generally, not for this run specifically): three small changes of its shape (widths along rows and columns, and a tilt), each quadratic in the row, fitted after the single PSF. On pixels outside the target held out from the fit, it predicts better than the single PSF in both halves of the analysis pixels (gain in log-likelihood per 1{,}000 pixels: 17.9, standard error 2.0, and 10.0, standard error 5.0). The row dependence was first seen in diagnostics of the target's posterior and then fitted outside the target.
-    \item Prior: flux distribution fitted to the converted Hubble catalog (\autoref{fig:appdx:fluxprior}); source density fitted for each target region, from the stars around it (within 60 pixels, and outside the 20-pixel margin) and, for M2, at the target's distances from the cluster center.
-    \item Background: the sky level of the SDSS pipeline plus a fitted offset; for M2, also a term proportional to the source density, for the light of stars fainter than the limit. For M71 the fitted term is negative, which the light of stars cannot be, and predicts the background of held-out squares no better than no term, so it is left out.
-    \item Masked pixels and fixed light: saturated stars and their surroundings are masked (pixels within 20 pixels of a saturated pixel for M71, 10 for M2; for M71, 10 left the model over-predicting the light just outside the masks, and 20 is twice that, not tuned); the light of saturated stars and the light beyond each star's PSF patch enter as a known image. The latter is computed from the image itself, from every pixel with valid counts, masked or not; the light of stars on pixels without valid counts, near the saturated stars, is estimated from the pixels around them. This recovers most but not all of that light in M2, where the saturated stars sit among many fainter ones: on simulated images outside the target the estimate is too low by 0.4 to 1.4 counts per pixel, against 1.4 to 5.0 when masked pixels counted as zero. For M71 the error is below 0.1.
-    \item Fitted values for both clusters (\autoref{tab:params}).
-    \item What differs between the clusters, and why: the width of the mask around saturated pixels and the row-dependent PSF (M71 only); the radius of the PSF patch (16 pixels for M71, 8 for M2, chosen on M2's synthetic images for speed; \autoref{smc:samplersettings}); the number of slots per tile; the density term of M2's background; for M2, where the density varies steeply with distance from the cluster center, a source density that accounts for that distance. The faint limit ($r = 24$) is the same.
-\end{stubnote}
+\subsection{The Hubble Catalogs as a Reference} \label{smc:data:hubble}
 
-\begin{figure}[tp]
-\centering
-\placeholderfig{\textwidth}{2.6in}{fig:pixelmodel}
-\caption[Fitted pixel models]{\textbf{Placeholder.} For each cluster, the fitted point spread function (image and radial profile, including the wings) and the standardized residuals of the SDSS image about the image expected for the Hubble catalog.}
-\label{fig:pixelmodel}
-\end{figure}
+The Hubble catalogs report magnitudes in the $V$ and $I$ bands, whereas our method infers fluxes in the SDSS $r$ band. We convert between them with a linear function of color,
+\begin{equation} \label{eq:conversion}
+    r = V + \beta_0 + \beta_1 (V - I).
+\end{equation}
+We estimate $\beta_0$ and $\beta_1$ separately for each cluster from bright, isolated stars outside the target region whose $r$-band flux can be measured precisely in the SDSS image. The estimates are $(0.287, -0.402)$ for M71, based on 268 stars, and $(0.160, -0.416)$ for M2, based on 38 stars (\autoref{fig:appdx:conversion}).
+
+In the remainder of the paper, we treat the converted catalogs as the truth. We retain stars brighter than $r = 24$, since fainter stars are essentially undetectable in the SDSS images.\footnote{Smaller magnitudes correspond to brighter stars. In SDSS, magnitude equals $22.5 - 2.5 \log_{10}(\text{flux})$, with the flux in nanomaggies.} The catalogs are not perfect. Hubble and SDSS observed the clusters in different years and through different filters, so some disagreement between our inferences and the catalog may reflect errors in the conversion or real changes in the stars.
+
+\begin{draftnotes}
+    \item \textbf{$V$ and $I$.} These are the catalog's ground-system magnitudes (Johnson $V$ and Cousins $I$), which its authors derived from Hubble's F606W and F814W filters. F606W is close to SDSS $r$ in wavelength but broader.
+    \item \textbf{Selection for the conversion.} Magnitude $V$ from 14.5 to 21, unsaturated, at least 90\% of the star's light on usable pixels, flux error below 0.05 magnitude, no neighbor within 1.5 pixels, and neighbors within 5 pixels contributing less than 30\% of the star's light. Fluxes are measured with the fitted PSF, so the conversion also absorbs the zero point of the SDSS image and the PSF's normalization. It is specific to each image and not a general color transformation.
+    \item \textbf{Precision.} Standard error at $V - I = 1$: 0.0014 magnitude for M71 and 0.006 for M2. Scatter of individual stars about the line: at most 0.012 for M71 and 0.013 for M2. Range of $V - I$ covered: 0.46 to 2.35 (M71), $-0.07$ to 1.14 (M2). Colors outside the range are set to its nearest end.
+    \item \textbf{A second version} of the conversion holds the color term constant beyond $V - I = 1.7$, because few faint red stars can be checked. It matters little for M71 (1{,}650 stars brighter than $r = 24$ in the target, against 1{,}698) and raises M2's number to 3{,}251, from 3{,}103. All results reported in the paper use the first version.
+    \item \textbf{How the Hubble catalog enters the analysis:} (i) the conversion; (ii) the prior's density and flux distribution; (iii) the positions and starting fluxes of the stars used to fit the PSF, noise and background; (iv) the light of saturated stars; (v) scoring. (i) to (iii) use only stars outside the target.
+    \item \textbf{Earlier work} on M2 took $V$ or F606W as a proxy for $r$, or multiplied the $V$ flux by 1.15, and allowed 0.5 magnitude of error in matching. Those papers did not need a precise conversion because they did not check coverage of fluxes on the real image. We do, so we need one. We follow the factor of 1.15 only in \autoref{smc:resultsm2earlier}.
+    \item \textbf{Catalog corrections outside M71's target.} One bright entry with no light at its position in the SDSS image was dropped, and one bright star missing from the catalog was added. None for M2.
+\end{draftnotes}
+
+
+\subsection{Fitting the Model} \label{smc:data:fitting}
+
+We fit the parameters of the prior and the image model before sampling and hold them fixed. To avoid evaluating our method on data used to fit the model, we exclude each target region and a 20-pixel margin around it from every fit.
+
+\textbf{Image model.} Given the positions of the stars in the Hubble catalog, the expected image is linear in their fluxes and the background. We alternate between estimating these quantities and estimating the PSF, which we represent as a smooth surface near the star's center and a radial profile farther out. We then estimate the proportional noise coefficient $\eta$ by maximum likelihood from the residuals of held-out pixels. The gain and dark variance are those reported by SDSS.
+
+The PSF of an SDSS image can change along the scan direction, as the rows of the image are observed at slightly different times. We found such a change in M71's image. For this cluster, we let the PSF's widths and tilt vary quadratically with the row. The resulting PSF predicts held-out pixels outside the target better than a constant one. We found no evidence that such a change was needed for M2.
+
+\textbf{Background.} The background $B$ is the sky level estimated by the SDSS pipeline in the target region plus an offset fitted outside it. In M2, stars too faint to be cataloged are so numerous that their combined light raises the background noticeably. We therefore add a term proportional to the local density of stars. The analogous term for M71 was not supported by the data, so we omit it.
+
+\textbf{Prior.} We estimate the parameters of the flux distribution in \autoref{eq:fluxprior} by maximum likelihood from the converted Hubble magnitudes of stars outside the target (\autoref{fig:appdx:fluxprior}). The density $\mu$ is estimated from stars close to the target but outside the margin. Since M2's density falls steeply with distance from its center, we weight its stars so that their distances match those of the target's pixels. \autoref{tab:params} lists the fitted parameters.
+
+\textbf{Saturated stars.} The brightest stars saturate the detector, and the pixels around them are not well described by the model. We mask all pixels within 20 steps of a saturated pixel for M71 and within 10 for M2. The masked stars still contribute light to the pixels outside the mask. We include this light in the known term $L$ of \autoref{eq:rate}, using the stars' positions and converted fluxes from the Hubble catalog. These stars are not part of the inferred catalog and are not scored.
 
 \begin{table}[tp]
 \centering
@@ -703,6 +728,22 @@ $\eta$ & Proportional error of star light & 0.0207 & 0.0329 \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+\begin{draftnotes}
+    \item \textbf{What comes from inside the targets.} Three inputs: the pipeline's sky level; the light beyond each star's PSF patch, computed from the target's own image; and the Hubble positions and fluxes of the saturated stars. The target is therefore not analyzed entirely without Hubble information. M71's target contains 3 saturated stars and M2's contains 1; others just outside also contribute light.
+    \item \textbf{Scripts} (folder \texttt{messier\_shared}): \texttt{fit\_first\_pass.py}, then \texttt{fit\_pixel\_model.py}, then \texttt{fit\_prior.py}, then \texttt{fit\_local.py}. Each cluster's choices and the order of the steps are in its \texttt{field.py}.
+    \item \textbf{Pixels used in the fits.} 76{,}026 for M71 and 82{,}426 for M2, all within the Hubble coverage. For M2, pixels within 200 pixels of the cluster's center are left out, as they are too crowded (more than 0.3 stars per pixel).
+    \item \textbf{PSF.} Cubic B-spline core with knots on the pixel grid, out to 9 pixels, plus a piecewise linear radial profile from 7 to 130 pixels. On M71 it predicted held-out pixels much better than the SDSS pipeline's PSF and the six-parameter analytic PSF of the previous draft, with wings added to both (mean log-likelihood per pixel $-3.645$, against $-4.094$ and $-3.948$ after refitting the latter).
+    \item \textbf{M71's row dependence.} Held-out gain in log-likelihood per 1{,}000 pixels: 17.9 (standard error 2.0) and 10.0 (5.0) in two separate parts of the image. \cite{an2008galactic} report variations of about 2\% along the scan direction in SDSS imaging generally, not for this run specifically. The dependence was first seen in diagnostics of the target's posterior and then fitted outside the target, over rows 820 to 1340.
+    \item \textbf{Background, in counts.} M71: sky 104.1, offset $-8.4$, total 95.8. M2: sky 149.2, offset $+11.9$, density term about $+7.2$ (about 32 counts per unit of density), total 168.3. For M71 the fitted density term was negative, which starlight cannot be.
+    \item \textbf{How well the M2 background rule works.} On 14 squares of $64{\times}64$ pixels outside the target, its error is 1.3 counts per pixel (root mean square), against 8.5 without the term. In the target itself the background is about 1 count too high (\autoref{smc:resultsm2real}).
+    \item \textbf{Density.} Neighborhood of 60 pixels around the target. M71: 0.0342 over the whole fitting region, 0.0327 after this adjustment. M2: 0.2103, then 0.2279. On six M2 squares of $112{\times}112$ pixels, the rule's error is 4.4\% (root mean square), against 9.6\% without the adjustment.
+    \item \textbf{Stars used for the flux distribution.} 3{,}736 for M71; 25{,}757 for M2 (effective number 15{,}877 after weighting). \autoref{fig:appdx:fluxprior} and \autoref{fig:appdx:conversion} show M71 only.
+    \item \textbf{Mask width.} With 10 steps, M71's model over-predicted the light just outside the masks. 20 is simply twice that, not a tuned value. M2 keeps 10, since a wider mask would remove much of the earlier work's region.
+    \item \textbf{Light of masked stars in M2.} The estimate of the light beyond the patches is still too low by 0.4 to 1.4 counts per pixel on simulated images outside the target, because M2's saturated stars sit among many fainter ones. For M71 the error is below 0.1.
+    \item \textbf{What differs between the clusters:} mask width; row-dependent PSF (M71 only); PSF patch (16 pixels for M71, 8 for M2, for speed); slots per tile; the density term in the background and the distance weighting (M2 only).
+    \item \textbf{Prior predictive checks} are in \autoref{smc:additionalresultsform71} and \autoref{smc:additionalresultsform2}.
+\end{draftnotes}
 
 
 
@@ -1133,13 +1174,6 @@ The authors have the following conflicts of interest to declare.
 \begin{stubnote}
     \item Details of the flux prior, the Hubble-to-SDSS conversion, and the fit of the pixel model.
 \end{stubnote}
-
-\begin{figure}[H]
-\centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:psf}
-\caption[Fitted point spread functions of the two fields]{\textbf{Placeholder.} The fitted point spread functions of M71 and M2: images and radial profiles.}
-\label{fig:appdx:psf}
-\end{figure}
 
 \begin{figure}[H]
 \centering

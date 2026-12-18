@@ -5,6 +5,8 @@ draw: detection maps without titles and the appendix figures.
     paper_figures.py main        <cluster>_synth_* and <cluster>_target_* (counts, coverage, matching,
                                  magbins), redrawn by the scoring scripts
     paper_figures.py maps        <cluster>_synth_map.png, <cluster>_target_map.png
+    paper_figures.py field       <cluster>_field.png (the SDSS frame with the Hubble
+                                 coverage, the target and the masked pixels)
     paper_figures.py settings    <cluster>_appdx_settings.png (image padding and
                                  sweeps at the final particle split)
     paper_figures.py tiling      <cluster>_appdx_tiling.png (the padding study)
@@ -308,6 +310,48 @@ def main_figures():
     )
 
 
+def field_figure(margin=40):
+    """The SDSS frame with the Hubble catalog's coverage and the target, and
+    a closer view of the target's surroundings with the masked pixels."""
+    from matplotlib.patches import Polygon, Rectangle
+    from scipy.spatial import ConvexHull
+
+    from messier_shared import common, sdss
+    from messier_shared import regions as rg
+
+    F = cluster.field()
+    frame = sdss.load_frame()
+    img = frame["counts"] - frame["sky"]
+    R, C = img.shape
+    masked = rg.masked(sdss.load_fpm("SATUR"), sdss.load_fpm("INTERP") | sdss.load_fpm("CR"))  # fmt: skip
+    locs, _, _ = common.hubble_catalog()
+    hull = locs[ConvexHull(locs).vertices][:, ::-1]  # (col, row)
+    r0, r1, c0, c1 = F.TARGET
+    view = (max(r0 - margin, 0), min(r1 + margin, R), max(c0 - margin, 0), min(c1 + margin, C))  # fmt: skip
+    ratio = (view[3] - view[2]) / (view[1] - view[0])
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 10.5 / (C / R + ratio) * 1.02), width_ratios=[C / R, ratio], layout="constrained")  # fmt: skip
+    sd = float(np.median(np.abs(img - np.median(img)))) * 1.4826
+    for ax, (a, b, c, d) in zip(axes, ((0, R, 0, C), view)):
+        ax.imshow(np.arcsinh(img / (3 * sd)), cmap="gray", vmin=-0.7, vmax=6, extent=(0, C, R, 0), interpolation="nearest")  # fmt: skip
+        ax.add_patch(Polygon(hull, fill=False, ec="#e34948", lw=1.8, clip_on=True))
+        ax.add_patch(Rectangle((c0, r0), c1 - c0, r1 - r0, fill=False, ec="#4aa3ff", lw=1.8))  # fmt: skip
+        ax.set_xlim(c, d)
+        ax.set_ylim(b, a)
+        ax.set_xlabel("column (pixels)", fontsize=9, color=INK)
+        ax.tick_params(labelsize=8, colors=GREY)
+    axes[0].set_ylabel("row (pixels)", fontsize=9, color=INK)
+    shade = np.zeros((R, C, 4))
+    shade[masked] = (0.93, 0.63, 0.0, 0.45)
+    axes[1].imshow(shade, extent=(0, C, R, 0), interpolation="nearest")
+    axes[1].set_xlim(view[2], view[3])
+    axes[1].set_ylim(view[1], view[0])
+    e = getattr(F, "EARLIER_REGION", None)
+    if e is not None:
+        axes[1].add_patch(Rectangle((e[2], e[0]), e[3] - e[2], e[1] - e[0], fill=False, ec="#ffe14a", lw=1.6, ls="--"))  # fmt: skip
+    fig.savefig(os.path.join(FIGS, f"{TAG}_field.png"), dpi=170)
+    print(f"wrote {TAG}_field; masked fraction of the target {masked[r0:r1, c0:c1].mean():.4f}")  # fmt: skip
+
+
 def tiles(x):
     H, W = x.shape
     return x.reshape(H // TILE, TILE, W // TILE, TILE).permute(0, 2, 1, 3).reshape(-1, TILE * TILE)  # fmt: skip
@@ -502,7 +546,7 @@ def conversion(pkl):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["main", "maps", "tiling", "settings", "priorpred", "fluxprior", "conversion"])  # fmt: skip
+    ap.add_argument("what", choices=["main", "maps", "field", "tiling", "settings", "priorpred", "fluxprior", "conversion"])  # fmt: skip
     ap.add_argument("pkl", nargs="?")
     ap.add_argument("--num", type=int, default=20)
     args = ap.parse_args()
@@ -514,6 +558,8 @@ def main():
         settings()
     elif args.what == "maps":
         maps()
+    elif args.what == "field":
+        field_figure()
     elif args.what == "tiling":
         tiling()
     elif args.what == "priorpred":
