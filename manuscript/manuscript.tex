@@ -1128,15 +1128,18 @@ The authors have the following conflicts of interest to declare.
 
 \section{Additional Results for the M2 Globular Cluster} \label{smc:additionalresultsform2}
 
-\begin{stubnote}
-    \item Excess light: the difference between the SDSS image and the image expected for the Hubble catalog, measured outside the target region, grows toward the cluster center (stated in the text, without a figure). The density term of the background accounts for it; in the target region the term is too large, leaving the background about 1 count per pixel too high (mean residual $-1.1$ and median $-1.2$ counts given the Hubble catalog; $-2.1$ and $-2.2$ under the second version of the conversion).
-    \item Prior predictive check (\autoref{fig:appdx:m2_priorpred}).
-\end{stubnote}
+\autoref{fig:appdx:m2_priorpred} compares M2's target region to images simulated from the fitted model and prior. The simulated tiles have typical pixel intensities, numbers of stars, and fluxes, but these quantities vary more across the real tiles. This is expected, as the density of M2 changes across the target region while the prior's density is constant. As for M71, the residuals of the SDSS image have heavier tails than those of the simulated images.
+
+\begin{draftnotes}
+    \item \textbf{Numbers} (target against simulated; 45 tiles without masked pixels, 20 simulated images). Medians over tiles of the 0.1, 0.5 and 0.9 quantiles of the pixels: 233 against 230, 322 against 311, and 587 against 624 counts. Stars per tile: 63.4 against 58.6. Median total flux per tile: 293 against 297 nanomaggies. Standardized residuals: root mean square 1.20 against 1.01; beyond 3 standard deviations, 1.4\% against 0.3\%.
+    \item \textbf{Background in the target.} Given the Hubble catalog, the mean residual is $-1.1$ counts per pixel (median $-1.2$), or $-0.10$ in standardized units: the fitted background is slightly too high. Under the second version of the conversion these are $-2.1$ and $-2.2$ counts.
+    \item \textbf{Excess light.} Outside the target, the difference between the SDSS image and the image expected for the Hubble catalog grows toward the cluster's center. The density term of the background accounts for it. The last panel therefore leaves out Hubble stars fainter than $r = 24$, whose light that term already represents.
+\end{draftnotes}
 
 \begin{figure}[H]
 \centering
-\placeholderfig{\textwidth}{2.2in}{fig:appdx:m2_priorpred}
-\caption[M2: Prior predictive check]{\textbf{Placeholder.} Prior predictive check: statistics of the $16{\times}16$-pixel tiles of the target region against those of images simulated from the fitted model.}
+\includegraphics[width=\textwidth]{figures/m2_appdx_priorpred.png}
+\caption[M2: Prior predictive check]{Prior predictive check for M2: statistics of the $16{\times}16$-pixel tiles of the target region against those of 20 images simulated from the fitted model and prior (tiles with masked pixels are excluded). The last panel shows the standardized pixel residuals about the image expected for the true catalog.}
 \label{fig:appdx:m2_priorpred}
 \end{figure}
 

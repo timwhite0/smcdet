@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 from messier_shared import cluster  # noqa: E402
+from messier_shared import fit_local as flo  # noqa: E402
 from messier_shared import score_runs as me  # noqa: E402
 from messier_shared import study  # noqa: E402
 from messier_shared import regions_data as rd  # noqa: E402
@@ -375,7 +376,17 @@ def residuals(d, params, drop=None):
     return (d["image"] - rate) / pm.variance(rate).sqrt()
 
 
-def priorpred(num=20, seed=500):
+def _prior_image(args):
+    """One image simulated from the model and prior for priorpred."""
+    seed, shape, frame_row = args
+    torch.set_num_threads(1)
+    cfg = study.CONFIGS[CONFIG]
+    return rd.build_synthetic("", seed, shape=shape, save=False, params_name=PARAMS, slot_density=cfg.get("slot_density", study.SLOT_DENSITY), latent_pad=12, count_prior=cfg.get("count_prior", "binomial"), frame_row=frame_row)  # fmt: skip
+
+
+def priorpred(num=20, seed=500, workers=8):
+    from multiprocessing import get_context
+
     d = torch.load(os.path.join(rd.OUT, f"{TARGET_DATA}.pt"), map_location="cpu", weights_only=False)  # fmt: skip
     params = load_params(d["params"])
     lim = d["flux_lower_r"]
@@ -388,20 +399,25 @@ def priorpred(num=20, seed=500):
     t = d["truths"]["law"]
     fr = t["locs"] + np.array([d["rect"][0], d["rect"][2]])
     drop = (np.abs(fr[:, None, :] - sl[None]).max(-1) < 1e-6).any(1)
-    real = dict(q=tiles(image)[ok].quantile(q, dim=-1).numpy(), z=residuals(d, params, drop)[valid].numpy())  # fmt: skip
+    # stars below the limit are drawn, unless the background carries their
+    # light already (the density term of fit_local.py; M2)
+    carried = drop | (t["flux"] < lim) if flo.fixed_slope() != 0 else drop
+    real = dict(q=tiles(image)[ok].quantile(q, dim=-1).numpy(), z=residuals(d, params, carried)[valid].numpy())  # fmt: skip
     det = (t["flux"] >= lim) & ~drop
     real["n"] = tile_sums(t["locs"][det], np.ones(det.sum()), (H, W))[ok]
     real["f"] = tile_sums(t["locs"][det], t["flux"][det], (H, W))[ok]
     sim = dict(q=[], z=[], n=[], f=[])
-    for k in range(num):
-        s = rd.build_synthetic("", seed + k, shape=(H, W), save=False, params_name=PARAMS, slot_density=study.CONFIGS[CONFIG].get("slot_density", study.SLOT_DENSITY), latent_pad=12, count_prior=study.CONFIGS[CONFIG].get("count_prior", "binomial"), frame_row=d["rect"][0] if rd.pixel_model().get("psf_row") is not None else None)  # fmt: skip
+    row = d["rect"][0] if rd.pixel_model().get("psf_row") is not None else None
+    jobs = [(seed + k, (H, W), row) for k in range(num)]
+    with get_context("spawn").Pool(workers) as pool:
+        images = pool.map(_prior_image, jobs, chunksize=1)
+    for s in images:
         st = s["truths"]["law"]
         sim["q"].append(tiles(s["image"])[ok].quantile(q, dim=-1).numpy())
         sim["z"].append(residuals(s, params)[valid].numpy())
         dt = st["flux"] >= lim
         sim["n"].append(tile_sums(st["locs"][dt], np.ones(dt.sum()), (H, W))[ok])
         sim["f"].append(tile_sums(st["locs"][dt], st["flux"][dt], (H, W))[ok])
-        print(f"simulated image {k + 1}/{num}", flush=True)
     sim = {k: np.concatenate(v, axis=-1) for k, v in sim.items()}
     rep = dict(tiles=int(ok.sum()), images=num,
                quantile_medians={str(float(qq)): dict(target=float(np.median(real["q"][i])), simulated=float(np.median(sim["q"][i]))) for i, qq in enumerate(q)},
