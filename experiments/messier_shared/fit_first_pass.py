@@ -215,7 +215,7 @@ def main():
         # px, and not the residue of a bright neighbour's PSF (its light is
         # more than 5% of the catalog light within 6 px)
         lone = dn[valid & (V < 24)].min() > 3 and f > 0.05 * pred[dn < 6].sum()
-        if lone and np.hypot(sat_locs[:, 0] - cy, sat_locs[:, 1] - cx).min() > 40 and f > 0:  # fmt: skip
+        if lone and (len(sat_locs) == 0 or np.hypot(sat_locs[:, 0] - cy, sat_locs[:, 1] - cx).min() > 40) and f > 0:  # fmt: skip
             extra.append(dict(loc=[float(cy), float(cx)], mag=float(22.5 - 2.5 * np.log10(f)), flux=float(f)))  # fmt: skip
     extra.sort(key=lambda e: e["mag"])
     sel2 = valid & (V >= 14.5) & (V < 19) & ~T["saturated"][:n] & (cover > 0.97) & (nearest > 2.5) & (contam < 1)  # fmt: skip

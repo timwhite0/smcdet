@@ -111,8 +111,13 @@ def main():
         dq = np.hypot(pr + 0.5 - locs[q, 0], pc + 0.5 - locs[q, 1])
         sat.append(dict(loc=T["locs"][q].tolist(), catalog=float(T["guess"][q]), fitted=float(of["flux"][q]), npix=int(((dq >= ring) & (dq < ring + 20)).sum())))  # fmt: skip
     ratio = np.array([e["fitted"] / e["catalog"] for e in sat if e["catalog"] > 0 and e["npix"] > 600])  # fmt: skip
-    rep["saturated"] = dict(stars=sat, n=int(len(ratio)), ratio_median=float(np.median(ratio)), ratio_quartiles=np.percentile(ratio, [25, 75]).tolist(), log_sd=float(np.std(np.log(ratio[ratio > 0]))))  # fmt: skip
-    mc.log(f"saturated stars seen through >= 600 pixels at {ring}-{ring + 20} px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
+    if len(ratio) == 0:  # no saturated star seen through enough pixels (NGC 5466)
+        rep["saturated"] = dict(stars=sat, n=0, ratio_median=None, ratio_quartiles=None, log_sd=0.0)  # fmt: skip
+        mc.log(f"no saturated star is seen through >= 600 pixels at {ring}-{ring + 20} px; their wing fluxes stay at {pf.SAT_DEFAULT} x the catalog's")  # fmt: skip
+    else:
+        rep["saturated"] = dict(stars=sat, n=int(len(ratio)), ratio_median=float(np.median(ratio)), ratio_quartiles=np.percentile(ratio, [25, 75]).tolist(), log_sd=float(np.std(np.log(ratio[ratio > 0]))))  # fmt: skip
+    if len(ratio):
+        mc.log(f"saturated stars seen through >= 600 pixels at {ring}-{ring + 20} px: n = {len(ratio)}; wing flux / catalog flux when freed: median {np.median(ratio):.3f}, quartiles {np.percentile(ratio, 25):.2f}-{np.percentile(ratio, 75):.2f} (held at {pf.SAT_DEFAULT} in the fit)")  # fmt: skip
 
     # the conversion V -> r under this PSF (same selection as step 1)
     flux, cat_locs = o["flux"][:n], S["cat"]["locs"]
