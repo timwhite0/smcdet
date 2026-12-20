@@ -51,9 +51,14 @@ DETECTION_MAG = 24.0  # stars brighter than this are the objects of inference
 # histories x 200 particles, 10 sweeps, Poisson count prior). The target
 # expects about 9.5 stars per tile, M71's 8.4.
 OFFICIAL = "S40H_t16_i4_l8_k25m200_pois"
+FIRST_OFFICIAL = (
+    OFFICIAL  # there was no earlier configuration (padding_study.py asks for the name)
+)
 
 # What the reported runs read (study.py looks these up): the prior and pixel
 # model with the target's local density and background (fit_local.py
 # official), the synthetic images (final_eval.py) and the target's dataset
 # (target_eval.py).
 PARAMS, SYNTHETIC, TARGET_DATA = "params_r_official", "final_syn", "real_target"
+# the target's prior, as fitted (fit_local.py official); target_eval.py checks it
+TARGET_PRIOR = dict(counts_rate=0.0369, flux_lower=0.2512, noise_c=0.0278)

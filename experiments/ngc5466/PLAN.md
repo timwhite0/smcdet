@@ -64,3 +64,13 @@ the preparation of the target's dataset itself.
 - 2026-12-20. Launched: 32 synthetic images (GPUs 0-5) and practice runs on
   the dense and sparse development windows (GPUs 6, 7), all with the
   planned configuration and PSF patch radius 16.
+- 2026-12-20. Synthetic images (32): 90% coverage 0.906 for counts and
+  0.901 for flux; count ratio by magnitude within 4%; 17.6 minutes per image
+  (M71: 24). No setting changed.
+- 2026-12-20. Practice runs on the real image. Dense window: count ratio
+  19-23 1.02 (0.03), 90% coverage 0.84 (counts) and 0.81 (flux), total flux
+  2.4% (0.9%) above the catalog's, slot cap reached in 1.3% of one tile's
+  draws. Sparse window: 1.13 (0.11), 0.89, 0.81, flux +3.3% (2.8%). Nothing
+  here calls for a change of settings; the target is run as planned.
+- 2026-12-20. Target launched once: real_target, the planned configuration,
+  seed 0, batches of 25 tiles (memory), GPU 0.
