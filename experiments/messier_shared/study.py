@@ -218,6 +218,8 @@ for _s in (40, 128):
 for _s in (40, 128):
     for _split in ("k50m50", "k10m250", "k25m250", "k25m200"):
         CONFIGS[f"S{_s}H_t16_i4_l8_{_split}_pois"] = dict(CONFIGS[f"S{_s}H_t16_i4_l8_{_split}"], count_prior="poisson")  # fmt: skip
+# 25 histories of 100 particles under the Poisson prior: half the official total
+CONFIGS["S40H_t16_i4_l8_k25m100_pois"] = dict(CONFIGS["S40H_t16_i4_l8_k25m200_pois"], per_group=100)  # fmt: skip
 # 50 x 50 with 20 sweeps and no image padding (half the cost of image padding 4)
 CONFIGS["S40H_t16_i0_l8_k50m50_s20"] = dict(
     _padding(16, 0, 8, slot_density=10 / 64, history_selection="per_group"),

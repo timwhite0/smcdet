@@ -93,3 +93,14 @@ the preparation of the target's dataset itself.
 - 2026-12-20. Practice windows rescored the same way. Dense: 1.03 (0.02),
   0.857, 0.863, precision 0.227, recall 0.234. Sparse: 1.13 (0.11), 0.862,
   0.831, 0.325, 0.369.
+
+## Fewer particles (approved by the user 2026-12-20, exploratory)
+
+25 x 100 and 50 x 50 (2,500 catalogs each) against the reported 25 x 200,
+everything else unchanged: the same 32 synthetic images and seed, the two
+practice windows, and the target (the user: "You can run it on the real
+target tonight as well"). The 25 x 200 target run stays the reported
+result; these target runs are exploratory and are disclosed as such.
+Rule fixed before the runs: a setting is as good if its count ratio at
+magnitude 19-23 on synthetic images rises by less than 0.01 and no coverage
+figure worsens by more than two standard errors of the paired difference.
