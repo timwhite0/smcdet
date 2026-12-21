@@ -104,3 +104,23 @@ result; these target runs are exploratory and are disclosed as such.
 Rule fixed before the runs: a setting is as good if its count ratio at
 magnitude 19-23 on synthetic images rises by less than 0.01 and no coverage
 figure worsens by more than two standard errors of the paired difference.
+- 2026-12-21. Fewer particles, results. Synthetic images (32, paired with
+  25 x 200; differences with paired bootstrap se): 25 x 100: count ratio
+  19-23 1.022 against 1.017 (+0.004, se 0.002); 90% coverage 0.901 counts
+  (-0.004, se 0.006), 0.896 flux (-0.005, se 0.007); no coverage figure
+  worse by more than two se. PASSES the rule. 50 x 50: count ratio 1.025
+  (+0.007, se 0.002); 90% flux coverage 0.889 (-0.012, se 0.006), and in
+  one of the four tile classes 90% coverage falls by 0.027 (se 0.009) for
+  both counts and flux. FAILS the rule (coverage), narrowly. Both lose
+  0.006-0.008 in precision and recall. Runtime 9.2 minutes per image
+  against 17.6. (Some twenty coverage figures were compared, so one
+  two-se difference could be chance; the tile-class drop is three se.)
+- 2026-12-21. Exploratory target runs (not the reported result): 25 x 100:
+  count ratio 0.987 (0.016), 90% coverage 0.867 / 0.839, precision 0.291,
+  recall 0.289, flux 0.997; 8,693 s, 2.8 GB. 50 x 50: 0.986 (0.016),
+  0.860 / 0.831, 0.291, 0.291, 0.997; 8,754 s, 2.8 GB. Reported 25 x 200:
+  0.981, 0.863 / 0.833, 0.293, 0.291, 0.996; 17,110 s, 5.6 GB.
+- 2026-12-21. Practice windows (count ratio, 90% coverage counts / flux):
+  dense 25 x 100 1.024, 0.868 / 0.890; 50 x 50 1.030, 0.863 / 0.863
+  (25 x 200: 1.030, 0.857 / 0.863). Sparse 25 x 100 1.144, 0.841 / 0.785;
+  50 x 50 1.141, 0.846 / 0.774 (25 x 200: 1.129, 0.862 / 0.831).
