@@ -56,6 +56,22 @@ def _json(name):
         return json.load(f)
 
 
+def position_offset(locs):
+    """[n, 2]: where the image has the catalog's stars, minus the catalog's
+    positions: the linear model of the first pass (fit_first_pass.py, from
+    stars outside the target; fit_common.setup moves the fitted stars the
+    same way). Zero unless the cluster's field.py sets TRUTH_OFFSET: for M71
+    and M2 the offset is below 0.1 pixel and was left out, for NGC 5466 it
+    is 0.46 pixel, close to the 0.5-pixel matching tolerance."""
+    if not getattr(cluster.field(), "TRUTH_OFFSET", False):
+        return np.zeros((len(locs), 2))
+    with open(cluster.results("analysis", "step1.json")) as f:
+        A = json.load(f)["astrometry"]
+    r0, r1, c0, c1 = cluster.target()
+    dr, dc = (locs[:, 0] - (r0 + r1) / 2) / 100, (locs[:, 1] - (c0 + c1) / 2) / 100
+    return np.stack([A[k]["offset"] + A[k]["per_100_rows"] * dr + A[k]["per_100_cols"] * dc for k in ("row", "col")], -1)  # fmt: skip
+
+
 def catalog(version="law", L=None, corrections=True):
     """dict: locs [n, 2] (frame), V, VI, r, flux (nanomaggies, SDSS r), sd
     (mag), for the catalog stars with a measured V and I.
@@ -74,7 +90,7 @@ def catalog(version="law", L=None, corrections=True):
     r = r_mag(V, VI, version, L)
     b = L["slope"]
     sd = np.sqrt(L["intrinsic_sd"] ** 2 + ((1 + b) * c["Verr"][ok]) ** 2 + (b * c["Ierr"][ok]) ** 2)  # fmt: skip
-    locs = c["locs"][ok]
+    locs = c["locs"][ok] + position_offset(c["locs"][ok])
     if corrections:
         u = _json("uncatalogued.json")
         if u:

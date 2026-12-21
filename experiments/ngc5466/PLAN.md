@@ -74,3 +74,22 @@ the preparation of the target's dataset itself.
   here calls for a change of settings; the target is run as planned.
 - 2026-12-20. Target launched once: real_target, the planned configuration,
   seed 0, batches of 25 tiles (memory), GPU 0.
+- 2026-12-20. Target run finished: 17,110 s (4 h 45 min), peak 5.6 GB,
+  slot cap reached in at most 0.06% of a tile's draws. Run once.
+- 2026-12-20. Deviation, in the scoring only, made after the target was
+  first scored. The first score showed precision and recall far below the
+  synthetic images' (0.19 against 0.31). The cause: the catalog's positions
+  are 0.46 pixel from the image's (first pass, outside the target: -0.20
+  rows, -0.42 columns; M71 and M2: below 0.1), which the fits allowed for
+  but the scoring catalog did not, and matching allows 0.5 pixel. The
+  scoring catalog is now moved by the first pass's offset (TRUTH_OFFSET in
+  field.py, truth.position_offset). The sampler does not use catalog
+  positions, so no run changed; the fits were not redone. First score
+  (logs/before_offset): count ratio 19-23 0.980, 90% coverage 0.854
+  (counts) and 0.774 (flux), precision 0.188, recall 0.187. With the
+  offset: 0.981 (0.015), 0.863 (0.013), 0.833 (0.014), 0.293, 0.291; total
+  flux 0.996 (0.007) of the catalog's. The datasets' original reference
+  stars are in data/datasets/truth_before_offset.
+- 2026-12-20. Practice windows rescored the same way. Dense: 1.03 (0.02),
+  0.857, 0.863, precision 0.227, recall 0.234. Sparse: 1.13 (0.11), 0.862,
+  0.831, 0.325, 0.369.

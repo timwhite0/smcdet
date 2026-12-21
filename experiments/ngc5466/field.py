@@ -62,3 +62,10 @@ FIRST_OFFICIAL = (
 PARAMS, SYNTHETIC, TARGET_DATA = "params_r_official", "final_syn", "real_target"
 # the target's prior, as fitted (fit_local.py official); target_eval.py checks it
 TARGET_PRIOR = dict(counts_rate=0.0369, flux_lower=0.2512, noise_c=0.0278)
+
+# The catalog's positions are moved to where this image has them before any
+# scoring (truth.position_offset): the first pass measured the image's stars
+# 0.20 rows and 0.42 columns from the catalog's positions, outside the
+# target. Set after the target was first scored (see PLAN.md); the sampler
+# does not use the catalog's positions, so no run changed.
+TRUTH_OFFSET = True
