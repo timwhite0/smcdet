@@ -26,7 +26,7 @@ manuscript/*.fdb_latexmk
 manuscript/*.fls
 
 # head-to-head experiment outputs
-experiments/headtohead/results/
+experiments/headtohead/results
 experiments/headtohead/logs/
 experiments/headtohead/results32/
 experiments/**/data32/
@@ -36,3 +36,4 @@ experiments/m2/results/
 experiments/m2/logs/
 experiments/ngc5466/results/
 experiments/ngc5466/logs/
+experiments/headtohead/results32
