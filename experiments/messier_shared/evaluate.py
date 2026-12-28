@@ -84,6 +84,23 @@ CONF_MAX = 8  # counts per region are clipped here in the confusion matrix
 CONF_SIZES = (8, 4)
 
 
+ONE_DRAW_SEED = 2026
+
+
+def one_draw(o, size, draws, seed=None):
+    """The count of each unit in one posterior catalog, picked uniformly and
+    independently for every unit: draws [P, U] -> [U]. With the truth this is
+    one (truth, posterior draw) pair per region, the construction of Duan &
+    Regier (2026), whose pairs are exchangeable under a calibrated posterior;
+    picking per region keeps neighbouring regions from sharing a catalog. The
+    picks have their own random stream (seed, the image's index and the region
+    size), so nothing else that is scored depends on them."""
+    seed = ONE_DRAW_SEED if seed is None else seed
+    g = torch.Generator().manual_seed(seed * 1_000_003 + o.get("index", 0) * 101 + size)
+    P, U = draws.shape
+    return draws[torch.randint(P, (U,), generator=g), torch.arange(U)]
+
+
 def mags(fluxes):
     return 22.5 - 2.5 * torch.log10(fluxes)
 
@@ -259,6 +276,10 @@ def image_metrics(o, gen, num_match=50):
             torch.full((len(row),), 1.0 / P, dtype=torch.float64),
         )
         out[f"conf{size}"] = conf
+        # the same from one posterior catalog per region: counts of regions
+        n = CONF_MAX + 1
+        key = truth.clamp(max=CONF_MAX).long() * n + one_draw(o, size, draws).clamp(max=CONF_MAX).long()  # fmt: skip
+        out[f"one{size}"] = torch.bincount(key, minlength=n * n).view(n, n).double()
     if not oracle:
         t = unit_tables(o, tuple(shape))  # the whole image as one unit
         assert t["count"][1].numel() == 1
@@ -415,8 +436,11 @@ def block_metrics(o, gen, block=32, num_match=50, min_valid=0.5):
         key = (ub * n * n + row * n + col)[:, use].reshape(-1)
         conf = torch.zeros(nb * n * n, dtype=torch.float64)
         conf.index_add_(0, key, torch.full((len(key),), 1.0 / P, dtype=torch.float64))  # fmt: skip
+        key = (ub * n * n + truth.clamp(max=CONF_MAX).long() * n + one_draw(o, size, draws).clamp(max=CONF_MAX).long())[use]  # fmt: skip
+        one = torch.bincount(key, minlength=nb * n * n).view(nb, n, n).double()
         for b in range(nb):
             out[b][f"conf{size}"] = conf.view(nb, n, n)[b]
+            out[b][f"one{size}"] = one[b]
     # whole-image ranks: only to keep the random stream as in image_metrics
     t = unit_tables(o, tuple(shape))
     for q in ("count", "flux"):
@@ -551,6 +575,8 @@ def summarize(per_image, gen):
         # metrics cached before a size was added do not have it
         if all(f"conf{size}" in m for m in per_image):
             S[f"conf{size}"] = stack(f"conf{size}").sum(0)
+        if all(f"one{size}" in m for m in per_image):
+            S[f"one{size}"] = stack(f"one{size}").sum(0)
     S["match_sums"] = {k: stack("match_" + k).sum(0) for k in ("et", "em", "tt", "tm")}
     # draws of the totals over images: catalogs are independent across images,
     # so adding the k-th picked catalog of every image gives one joint draw
@@ -788,17 +814,47 @@ def mirror_difference(c):
     return d
 
 
+MIRROR_P_MIN = 1e-3  # the shading by mirror_p is darkest at this p-value and below
+
+
+def mirror_p(c):
+    """Two-sided p-value of the exact conditional test that the two cells of
+    each mirror (transpose) pair of a matrix of counts are Poisson counts with
+    equal means (Duan & Regier 2026, figure 7): given the pair's total n, a
+    cell is Binomial(n, 1/2). One where both cells are empty."""
+    from scipy import stats
+
+    c = c.round()
+    lo = stats.binom.cdf(torch.minimum(c, c.T).numpy(), (c + c.T).numpy(), 0.5)
+    return torch.from_numpy(lo).mul(2).clamp(max=1.0)
+
+
 def counts_panel(fig, ax, S, title=True, size=8):
-    """True against posterior source count per size x size region: confusion
-    matrix over regions and posterior catalogs (each region adds its
-    distribution over the catalogs, so an entry times the number of catalogs
-    is a number of sampled counts). Cells are shaded by mirror_difference."""
+    """True against posterior source count per size x size region, from one
+    posterior catalog per region (one_draw): an entry is a number of regions.
+    A calibrated posterior gives a symmetric matrix. The two cells of each
+    mirror pair are shaded alike by mirror_p, the p-value of the exact test
+    that they are equal: darker for smaller p, linearly in log p from p = 1
+    (palest) to MIRROR_P_MIN and below (darkest). The diagonal and pairs with
+    both cells empty are white. No colour bar: the caption gives the scale.
+
+    A summary without the one-catalog matrix (cached before it was added) is
+    drawn as before: the matrix averaged over the posterior catalogs, shaded
+    by mirror_difference, with a colour bar."""
+    import math
+
     from matplotlib.colors import LinearSegmentedColormap
 
-    c = S[f"conf{size}"]
+    one = f"one{size}" in S
+    c = S[f"one{size}"] if one else S[f"conf{size}"]
     cmap = LinearSegmentedColormap.from_list("mirror", ["#eef3f9", ACCENT])
     cmap.set_bad("#ffffff")
-    shade = mirror_difference(c)
+    if one:
+        shade = mirror_p(c).clamp(min=MIRROR_P_MIN).log10() / math.log10(MIRROR_P_MIN)
+        shade[(c + c.T) == 0] = float("nan")
+        shade.fill_diagonal_(float("nan"))
+    else:
+        shade = mirror_difference(c)
     im = ax.imshow(shade.numpy(), cmap=cmap, vmin=0, vmax=1, origin="lower")
     n = c.shape[0]
     for i in range(n):
@@ -812,11 +868,11 @@ def counts_panel(fig, ax, S, title=True, size=8):
     ax.set_xlabel("posterior source count", fontsize=9)
     ax.set_ylabel("true source count", fontsize=9)
     if title:
-        asym = (c - c.T).abs().sum().item() / (2 * c.sum().item())
-        ax.set_title(f"source counts per {size}x{size} region\n(symmetric if calibrated; asymmetry {asym:.3f})", fontsize=9, color=INK)  # fmt: skip
-    cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, extend="max")
-    cb.set_label("difference within mirror pair, relative to the smaller", fontsize=8)
-    cb.ax.tick_params(labelsize=8)
+        ax.set_title(f"source counts per {size}x{size} region\n(symmetric if calibrated)", fontsize=9, color=INK)  # fmt: skip
+    if not one:
+        cb = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04, extend="max")
+        cb.set_label("difference within mirror pair, relative to the smaller", fontsize=8)  # fmt: skip
+        cb.ax.tick_params(labelsize=8)
 
 
 def coverage_panel(ax, S, size=16, title=True):
