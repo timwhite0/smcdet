@@ -52,3 +52,28 @@ NGC 5466 regrouped (no new runs): the tile class that failed for 50 x 50
 (count -0.027 (0.009), flux -0.027 (0.009)) is the first colour sampled, so
 the earlier verdicts stand: 25 x 100 passes (first colour -0.008 (0.009)
 count, -0.016 (0.010) flux), 50 x 50 fails.
+
+### 2026-12-29: M2
+
+The 64 M2 runs finished 2026-12-28 23:08, no errors. Scored and compared as
+for M71 (8 x 8 regions, as the plan fixed; first colour = even row and even
+column tile index).
+
+| measure | 25 x 200 | 25 x 100 | difference (se) | 50 x 50 | difference (se) |
+|---|---|---|---|---|---|
+| count ratio 19-23 | 1.014 | 1.021 | +0.007 (0.001) | 1.023 | +0.010 (0.001) |
+| 90% coverage, count 8 x 8 | 0.899 | 0.895 | -0.004 (0.006) | 0.893 | -0.006 (0.005) |
+| 90% coverage, flux 8 x 8 | 0.894 | 0.892 | -0.001 (0.007) | 0.890 | -0.004 (0.007) |
+| first colour, count | 0.889 | 0.895 | +0.006 (0.013) | 0.893 | +0.004 (0.012) |
+| first colour, flux | 0.900 | 0.867 | -0.033 (0.014) | 0.854 | -0.047 (0.017) |
+
+Rule: both settings fail for M2, on the flux coverage of the tiles sampled
+first (25 x 100 by 2.4 standard errors, 50 x 50 by 2.8); 50 x 50 is also at
+the count-ratio limit. Not decisive: precision 0.288 / 0.284 / 0.282, recall
+0.290 / 0.287 / 0.287, minutes per image 112 / 60 / 59.
+
+Across clusters, 25 x 100: passes M71 and NGC 5466, fails M2. The flux
+coverage of first-colour tiles falls in all three (M71 -0.016 (0.016),
+NGC 5466 -0.016 (0.010), M2 -0.033 (0.014)). 50 x 50 fails all three. The
+synthetic images of M71 and NGC 5466 share seeds and star positions, so
+those two comparisons are not independent of each other.
