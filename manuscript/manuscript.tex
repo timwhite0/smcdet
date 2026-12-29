@@ -758,7 +758,7 @@ We use tiles of $16{\times}16$ pixels, image padding of 4 pixels, and latent pad
 
 \autoref{tab:runtime} reports the runtime on a single GPU. The target regions of M71 and M2 take approximately 5.4 and 6.2 hours, respectively. M2 is more expensive per pixel, as its tiles have more slots and contain more stars.
 
-We evaluate the inferred catalogs in three ways. First, we assess the calibration of counts and fluxes. We divide each image into $8{\times}8$-pixel regions and form credible intervals for the number of stars and the total flux in each region. If the posterior is well-calibrated, then the proportion of intervals that cover the truth should be close to the nominal level. For the counts, we also compare the true and inferred numbers of stars directly with a confusion matrix. The matrix should be approximately symmetric under a calibrated posterior \citep{regier2025inprep}.
+We evaluate the inferred catalogs in three ways. First, we assess the calibration of counts and fluxes. We divide each image into $8{\times}8$-pixel regions and form credible intervals for the number of stars and the total flux in each region. If the posterior is well-calibrated, then the proportion of intervals that cover the truth should be close to the nominal level. For the counts, we also compare the true and inferred numbers of stars directly with a confusion matrix. The matrix pairs each region's true count with its count in one posterior catalog, and it should be approximately symmetric under a calibrated posterior \citep{regier2025inprep, duan2026dual}.
 
 Second, we compare the total number of inferred stars to the true number in several magnitude bins. This is a binned version of the luminosity function, which is commonly used to summarize the properties of stellar and galactic clusters \citep{blanton2001luminosity, brewer2013probabilistic}.
 
@@ -819,7 +819,7 @@ The posterior is well-calibrated at the scale of $8{\times}8$-pixel regions. The
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m71_synth_counts.png}
-\caption[M71 synthetic images: True versus inferred source counts]{True versus posterior source counts per $8{\times}8$-pixel region, over the regions and posterior catalogs of the 32 synthetic images. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M71 synthetic images: True versus inferred source counts]{True versus posterior source counts per $8{\times}8$-pixel region of the 32 synthetic images. Each region is counted once, in the cell for its true count and its count in one posterior catalog, chosen at random and independently for each region, so an entry is a number of regions \citep{regier2025inprep, duan2026dual}. Under a calibrated posterior the matrix is symmetric. The two cells of each transpose pair share a color, darker for a smaller $p$-value of the exact conditional test that two Poisson counts have equal means \citep{duan2026dual}; the scale is logarithmic, from $p = 1$ (lightest) to $p \leq 0.001$ (darkest).}
 \label{fig:synth_counts}
 \end{figure}
 
@@ -875,7 +875,7 @@ Individual stars are recovered about as well as in the synthetic images (\autore
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m71_target_counts.png}
-\caption[M71: True versus inferred source counts]{Hubble versus posterior source counts per $8{\times}8$-pixel region of the target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M71: True versus inferred source counts]{Hubble versus posterior source counts per $8{\times}8$-pixel region of the target. Each region is counted once, in the cell for its true count and its count in one posterior catalog, chosen at random and independently for each region, so an entry is a number of regions \citep{regier2025inprep, duan2026dual}. Under a calibrated posterior the matrix is symmetric. The two cells of each transpose pair share a color, darker for a smaller $p$-value of the exact conditional test that two Poisson counts have equal means \citep{duan2026dual}; the scale is logarithmic, from $p = 1$ (lightest) to $p \leq 0.001$ (darkest).}
 \label{fig:m71_counts}
 \end{figure}
 
@@ -934,7 +934,7 @@ Individual stars are harder to recover than in M71 (\autoref{fig:m2synth_matchin
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m2_synth_counts.png}
-\caption[M2 synthetic images: True versus inferred source counts]{True versus posterior source counts per $4{\times}4$-pixel region, over the regions and posterior catalogs of the 32 synthetic images of M2. Regions of $4{\times}4$ pixels are used because they hold about as many of M2's sources (3.6 expected) as $8{\times}8$-pixel regions hold of M71's (2.1). Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M2 synthetic images: True versus inferred source counts]{True versus posterior source counts per $4{\times}4$-pixel region of the 32 synthetic images of M2. Regions of $4{\times}4$ pixels are used because they hold about as many of M2's sources (3.6 expected) as $8{\times}8$-pixel regions hold of M71's (2.1). Each region is counted once, in the cell for its true count and its count in one posterior catalog, chosen at random and independently for each region, so an entry is a number of regions \citep{regier2025inprep, duan2026dual}. Under a calibrated posterior the matrix is symmetric. The two cells of each transpose pair share a color, darker for a smaller $p$-value of the exact conditional test that two Poisson counts have equal means \citep{duan2026dual}; the scale is logarithmic, from $p = 1$ (lightest) to $p \leq 0.001$ (darkest).}
 \label{fig:m2synth_counts}
 \end{figure}
 
@@ -989,7 +989,7 @@ The recovery of individual stars is again similar to that in the synthetic image
 \begin{figure}[tp]
 \centering
 \includegraphics[width=0.55\textwidth]{figures/m2_target_counts.png}
-\caption[M2: True versus inferred source counts]{Hubble versus posterior source counts per $4{\times}4$-pixel region of the M2 target, over regions and posterior catalogs. Each region contributes its distribution over the posterior catalogs, so an entry multiplied by the number of catalogs (5{,}000) is a number of sampled counts. The two cells of each transpose pair share a color: the absolute difference between their entries as a proportion of the smaller of the two, as in \cite{regier2025inprep}, for pairs in which both cells hold at least five regions. Under a calibrated posterior the matrix is symmetric.}
+\caption[M2: True versus inferred source counts]{Hubble versus posterior source counts per $4{\times}4$-pixel region of the M2 target. Each region is counted once, in the cell for its true count and its count in one posterior catalog, chosen at random and independently for each region, so an entry is a number of regions \citep{regier2025inprep, duan2026dual}. Under a calibrated posterior the matrix is symmetric. The two cells of each transpose pair share a color, darker for a smaller $p$-value of the exact conditional test that two Poisson counts have equal means \citep{duan2026dual}; the scale is logarithmic, from $p = 1$ (lightest) to $p \leq 0.001$ (darkest).}
 \label{fig:m2_counts}
 \end{figure}
 
