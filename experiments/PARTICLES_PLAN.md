@@ -77,3 +77,14 @@ coverage of first-colour tiles falls in all three (M71 -0.016 (0.016),
 NGC 5466 -0.016 (0.010), M2 -0.033 (0.014)). 50 x 50 fails all three. The
 synthetic images of M71 and NGC 5466 share seeds and star positions, so
 those two comparisons are not independent of each other.
+
+### 2026-12-29: target runs at 25 x 100 for M71 and M2 (departure from the plan)
+
+The plan said no target would be run. On 2026-12-29 the user asked for the
+25 x 100 figures of all three clusters, synthetic and real, generating what
+is missing, after being told that M71 and M2 had no 25 x 100 target run. So
+one exploratory target run each is launched now, same command as the
+reported runs except the configuration (`run_sampler.py refit_real_target
+--config ..._k25m100_pois`, seed 0): M71's eighth target run, M2's fourth.
+They are exploratory and do not replace the reported 25 x 200 runs; the
+verdicts above were fixed before they were launched.
