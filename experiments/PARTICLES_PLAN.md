@@ -88,3 +88,10 @@ reported runs except the configuration (`run_sampler.py refit_real_target
 --config ..._k25m100_pois`, seed 0): M71's eighth target run, M2's fourth.
 They are exploratory and do not replace the reported 25 x 200 runs; the
 verdicts above were fixed before they were launched.
+
+Result (2026-12-29, scored against Hubble as the reported runs; 25 x 200
+first, then 25 x 100). M71: 90% coverage of counts 0.878 / 0.873, of flux
+0.745 / 0.757; precision 0.565 / 0.560; recall 0.587 / 0.581; 5.4 / 2.8
+hours. M2: counts 0.870 / 0.885, flux 0.844 / 0.818; precision 0.305 /
+0.304; recall 0.285 / 0.284; 6.2 / 3.0 hours. One run each, so no standard
+error for the differences. Figures: results/figures/real/ms_few_target_k25m100_*.
